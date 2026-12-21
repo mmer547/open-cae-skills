@@ -1,0 +1,10 @@
+Time = 1
+GAMG: Solving for p, Initial residual = 1e-05, Final residual = 1e-07, No Iterations 3
+time step continuity errors : sum local = 2e-6, global = -1e-7, cumulative = 1e-6
+Time = 2
+GAMG: Solving for p, Initial residual = 1e-05, Final residual = 1e-07, No Iterations 3
+time step continuity errors : sum local = 2e-6, global = -1e-7, cumulative = 1e-6
+Time = 3
+GAMG: Solving for p, Initial residual = 1e-05, Final residual = 1e-07, No Iterations 3
+time step continuity errors : sum local = 2e-6, global = -1e-7, cumulative = 1e-6
+End

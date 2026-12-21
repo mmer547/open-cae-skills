@@ -1,0 +1,17 @@
+__pycache__/
+*.py[cod]
+.venv/
+.ruff_cache/
+/review/
+/cavity/
+/tension/
+/heat/
+/wing/
+/*.csv
+/*.msh
+/*.vtp
+/*.step
+/*.stl
+/inspection.json
+/report.md
+/snappyHexMeshDict

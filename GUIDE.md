@@ -1,0 +1,151 @@
+# 実行例 / Recipes
+
+リポジトリ直下から実行します。入力はすべて例示用です。出力先には未使用の名前を選んでください。第11・20弾の cavity は第10弾で作成します。第8弾は辞書の作成例で、格子生成には背景格子と三角形面の配置、流体側の点の確認が必要です。
+
+Run from the repository root. Use fresh output paths. Steps 11 and 20 rely on the cavity from step 10. Step 8 generates a dictionary only. The coarse ring in step 18 tests marker handling, not aerodynamic accuracy. See each linked skill for units, assumptions and execution options. Steps 1–2 are in the [README](README.md).
+
+### 3. [mesh-quality-inspector](skills/mesh-quality-inspector/SKILL.md)
+
+OpenFOAM checkMesh ログを読み、格子品質と指定上限を点検。 Python 3.9+.
+
+```sh
+python skills/mesh-quality-inspector/scripts/run.py examples/checkMesh.log --max-skew 4 --max-angle 65
+```
+
+### 4. [cfd-convergence-analyzer](skills/cfd-convergence-analyzer/SKILL.md)
+
+定常計算の残差・連続誤差・監視量の安定性を評価。 Python 3.9+.
+
+```sh
+python skills/cfd-convergence-analyzer/scripts/run.py examples/steady.log examples/monitor.csv --window 3 --residual 1e-4 --continuity 1e-5 --span 0.01
+```
+
+### 5. [cfd-verification](skills/cfd-verification/SKILL.md)
+
+3格子の結果から観測精度次数・Richardson外挿・GCIを算出。 Python 3.9+.
+
+```sh
+python skills/cfd-verification/scripts/run.py --h 1 2 4 --values 1.01 1.04 1.16
+```
+
+### 6. [stl-geometry-repair](skills/stl-geometry-repair/SKILL.md)
+
+STLの重複面・退化面を除去し、面の向きと小さな穴を修復。 Python 3.10+ with trimesh, scipy and networkx.
+
+```sh
+python skills/stl-geometry-repair/scripts/run.py examples/tetrahedron.stl repaired.stl --fill-small-holes
+```
+
+### 7. [gmsh-mesh-generator](skills/gmsh-mesh-generator/SKILL.md)
+
+Gmshで直方体またはSTEPソリッドの四面体格子を生成。 Python 3.10+ with gmsh 4.11+ and system GLU.
+
+```sh
+python skills/gmsh-mesh-generator/scripts/run.py box.msh --box 1 1 1 --size 0.25
+```
+
+### 8. [snappyhexmesh-assistant](skills/snappyhexmesh-assistant/SKILL.md)
+
+外部流れのsnappyHexMeshDictを生成し、表面の細分化レベルを推定。 Python 3.9+.
+
+```sh
+python skills/snappyhexmesh-assistant/scripts/run.py tetrahedron.stl --base 0.04 --target 0.005 --inside 1 1 1 --cells 500000 --out snappyHexMeshDict
+```
+
+### 9. [paraview-postprocessor](skills/paraview-postprocessor/SKILL.md)
+
+ParaViewで断面・コンター・流線を作成しデータを出力。 ParaView 5.13 pvpython.
+
+```sh
+pvpython skills/paraview-postprocessor/scripts/run.py examples/field.vtk slice.vtp --mode slice --point 0.5 0.5 0.5 --direction 1 0 0
+```
+
+### 10. [openfoam-case-generator](skills/openfoam-case-generator/SKILL.md)
+
+2次元ふた駆動キャビティのOpenFOAMケースを生成。 Python 3.9+.
+
+```sh
+python skills/openfoam-case-generator/scripts/run.py cavity --length 0.1 --speed 1 --nu 0.01 --cells 20 --end 0.5
+```
+
+### 11. [openfoam-solver-assistant](skills/openfoam-solver-assistant/SKILL.md)
+
+OpenFOAMのソルバー選択、段階実行、異常診断。 Python 3.9+.
+
+```sh
+python skills/openfoam-solver-assistant/scripts/run.py cavity --solver icoFoam --block
+```
+
+### 12. [cfd-boundary-designer](skills/cfd-boundary-designer/SKILL.md)
+
+Reynolds数、乱流流入値、目標y+から第一層厚さを設計。 Python 3.9+.
+
+```sh
+python skills/cfd-boundary-designer/scripts/run.py --u 10 --length 1 --nu 1.5e-5 --intensity .05 --scale .07 --cf .004 --yplus 1
+```
+
+### 13. [cae-parameter-study](skills/cae-parameter-study/SKILL.md)
+
+CAEの全因子実験とラテン超方格サンプリングの計画表を作成。 Python 3.9+.
+
+```sh
+python skills/cae-parameter-study/scripts/run.py design.csv --axis width_mm 1 4 4 --axis angle_deg 0 30 3
+```
+
+### 14. [cae-optimization](skills/cae-optimization/SKILL.md)
+
+設計候補を制約条件で絞り込み、複数目的のPareto解と次の形状候補を探索。 Python 3.9+.
+
+```sh
+python skills/cae-optimization/scripts/run.py examples/results.csv --min drag --max lift --limit mass 5 --axis angle_deg
+```
+
+### 15. [freecad-parametric-designer](skills/freecad-parametric-designer/SKILL.md)
+
+FreeCADで寸法指定の有孔・無孔プレートをソリッド化してSTEP出力。 FreeCAD Python modules FreeCAD and Part.
+
+```sh
+python skills/freecad-parametric-designer/scripts/run.py plate.step --xyz 80 40 5 --bore 10
+```
+
+### 16. [calculix-assistant](skills/calculix-assistant/SKILL.md)
+
+CalculiXの一軸引張ベンチマークを生成し変位を理論照合。 Python 3.9+ and optional ccx.
+
+```sh
+python skills/calculix-assistant/scripts/run.py tension --length 100 --width 10 --height 5 --force 1000 --young 210000 --poisson .3
+```
+
+### 17. [elmer-fem-assistant](skills/elmer-fem-assistant/SKILL.md)
+
+Elmer FEMの定常熱伝導モデル、格子、解析解を生成。 Python 3.9+ and optional ElmerSolver.
+
+```sh
+python skills/elmer-fem-assistant/scripts/run.py heat --length 2 --height 1 --hot 350 --cold 300 --k 10
+```
+
+### 18. [su2-assistant](skills/su2-assistant/SKILL.md)
+
+SU2の2D Euler空力解析と離散随伴の設定を作成し履歴を抽出、勾配から設計更新案を作成。 Python 3.9+ and optional SU2 8.x with AD support.
+
+```sh
+python skills/su2-assistant/scripts/run.py wing --mesh examples/ring.su2 --wall airfoil --far farfield --mach .3 --aoa 2
+python skills/su2-assistant/scripts/design_step.py examples/gradients.csv
+```
+
+### 19. [cae-report-generator](skills/cae-report-generator/SKILL.md)
+
+解析結果のJSONを出典と単位付きの技術報告書にまとめる。 Python 3.9+.
+
+```sh
+python skills/mesh-quality-inspector/scripts/run.py examples/checkMesh.log > inspection.json
+python skills/cae-report-generator/scripts/run.py report.md inspection.json --title Inspection --units SI --note 'Check mesh independence'
+```
+
+### 20. [open-cae-orchestrator](skills/open-cae-orchestrator/SKILL.md)
+
+STL・OpenFOAMケース・格子・収束性の点検を連携し報告書を作成。 Python 3.9+ with the sibling inspector and report skills.
+
+```sh
+python skills/open-cae-orchestrator/scripts/run.py review --case cavity --mesh examples/checkMesh.log --stl examples/tetrahedron.stl --log examples/steady.log --monitor examples/monitor.csv --window 3 --residual 1e-4 --continuity 1e-5 --span 0.01
+```

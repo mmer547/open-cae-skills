@@ -1,0 +1,7 @@
+Time = 0
+    cells: 400
+    Max aspect ratio = 2 OK.
+    Mesh non-orthogonality Max: 5 average: 1
+    Max skewness = 0.25 OK.
+Mesh OK.
+End

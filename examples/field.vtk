@@ -1,0 +1,20 @@
+# vtk DataFile Version 3.0
+small field
+ASCII
+DATASET STRUCTURED_POINTS
+DIMENSIONS 2 2 2
+ORIGIN 0 0 0
+SPACING 1 1 1
+POINT_DATA 8
+SCALARS pressure float 1
+LOOKUP_TABLE default
+0 1 0 1 0 1 0 1
+VECTORS U float
+1 0 0
+1 0 0
+1 0 0
+1 0 0
+1 0 0
+1 0 0
+1 0 0
+1 0 0

@@ -2,10 +2,46 @@
 
 オープンソースCAEの作業を支援する、個別に導入できるAIエージェント用スキル集です。
 
-| Skill | 用途 / Purpose |
-| --- | --- |
-| [STL Geometry Inspector](skills/stl-geometry-inspector) | 形状の事前点検 / Surface checks before meshing |
-| [OpenFOAM Case Inspector](skills/openfoam-case-inspector) | ケースとログの点検 / Case layout and residuals |
+## スキル一覧 / Catalog
+
+手元の入力データを対象に個別のスキルを選べます。第20弾の統合点検はリポジトリ全体を使います。新規の18件は初版で、対応するモデルや実行環境を限定しています。
+
+[実行例 / Recipes](GUIDE.md) · [検証範囲 / Verification](VERIFICATION.md) · [開発案 / Backlog](BACKLOG.md)
+
+| # | Skill | 用途 | Scope |
+| --- | --- | --- | --- |
+| 1 | [openfoam-case-inspector](skills/openfoam-case-inspector/SKILL.md) | ケースとログの点検 | Inspect layout and residuals. |
+| 2 | [stl-geometry-inspector](skills/stl-geometry-inspector/SKILL.md) | STLの形状点検 | Check dimensions and topology. |
+| 3 | [mesh-quality-inspector](skills/mesh-quality-inspector/SKILL.md) | OpenFOAM checkMesh ログを読み、格子品質と指定上限を点検 | Review the latest checkMesh section for failed checks, skewness and non-orthogonality. |
+| 4 | [cfd-convergence-analyzer](skills/cfd-convergence-analyzer/SKILL.md) | 定常計算の残差・連続誤差・監視量の安定性を評価 | Screen a steady run using the last consecutive steps in a solver log and a monitored quantity CSV. |
+| 5 | [cfd-verification](skills/cfd-verification/SKILL.md) | 3格子の結果から観測精度次数・Richardson外挿・GCIを算出 | Estimate grid convergence for three monotonically converging solutions at a constant refinement ratio. |
+| 6 | [stl-geometry-repair](skills/stl-geometry-repair/SKILL.md) | STLの重複面・退化面を除去し、面の向きと小さな穴を修復 | Repair triangle soups on a copy and report before and after metrics. |
+| 7 | [gmsh-mesh-generator](skills/gmsh-mesh-generator/SKILL.md) | Gmshで直方体またはSTEPソリッドの四面体格子を生成 | Generate a 3D MSH mesh with volume and surface physical groups from a box or STEP model. |
+| 8 | [snappyhexmesh-assistant](skills/snappyhexmesh-assistant/SKILL.md) | 外部流れのsnappyHexMeshDictを生成し、表面の細分化レベルを推定 | Size surface refinement and write an OpenCFD snappyHexMeshDict for a single closed surface. |
+| 9 | [paraview-postprocessor](skills/paraview-postprocessor/SKILL.md) | ParaViewで断面・コンター・流線を作成しデータを出力 | Use pvpython to extract a plane, isosurface or streamlines and export data with optional PNG. |
+| 10 | [openfoam-case-generator](skills/openfoam-case-generator/SKILL.md) | 2次元ふた駆動キャビティのOpenFOAMケースを生成 | Generate a transient laminar lid-driven cavity for OpenCFD icoFoam. |
+| 11 | [openfoam-solver-assistant](skills/openfoam-solver-assistant/SKILL.md) | OpenFOAMのソルバー選択、段階実行、異常診断 | Plan or run a trusted classic OpenFOAM case and diagnose common log failures. |
+| 12 | [cfd-boundary-designer](skills/cfd-boundary-designer/SKILL.md) | Reynolds数、乱流流入値、目標y+から第一層厚さを設計 | Estimate inlet turbulence and first layer thickness from a prescribed skin friction coefficient. |
+| 13 | [cae-parameter-study](skills/cae-parameter-study/SKILL.md) | CAEの全因子実験とラテン超方格サンプリングの計画表を作成 | Write reproducible full factorial or Latin hypercube design tables. |
+| 14 | [cae-optimization](skills/cae-optimization/SKILL.md) | 設計候補を制約条件で絞り込み、複数目的のPareto解と次の形状候補を探索 | Rank measured designs by Pareto dominance and suggest midpoint refinements. |
+| 15 | [freecad-parametric-designer](skills/freecad-parametric-designer/SKILL.md) | FreeCADで寸法指定の有孔・無孔プレートをソリッド化してSTEP出力 | Create a parametric plate with an optional central through-hole and verify a STEP round trip. |
+| 16 | [calculix-assistant](skills/calculix-assistant/SKILL.md) | CalculiXの一軸引張ベンチマークを生成し変位を理論照合 | Generate and optionally run a CalculiX C3D8 uniaxial tensile benchmark. |
+| 17 | [elmer-fem-assistant](skills/elmer-fem-assistant/SKILL.md) | Elmer FEMの定常熱伝導モデル、格子、解析解を生成 | Build a 2D Elmer heat conduction benchmark with four triangular elements and fixed edge temperatures. |
+| 18 | [su2-assistant](skills/su2-assistant/SKILL.md) | SU2の2D Euler空力解析と離散随伴の設定を作成し履歴を抽出、勾配から設計更新案を作成 | Generate a SU2 inviscid airfoil configuration and a discrete adjoint restart configuration for drag. |
+| 19 | [cae-report-generator](skills/cae-report-generator/SKILL.md) | 解析結果のJSONを出典と単位付きの技術報告書にまとめる | Generate a traceable Markdown report from one or more JSON outputs. |
+| 20 | [open-cae-orchestrator](skills/open-cae-orchestrator/SKILL.md) | STL・OpenFOAMケース・格子・収束性の点検を連携し報告書を作成 | Coordinate inspection stages, record a manifest and build a Markdown report from local results. |
+
+## まず試す / Quick start
+
+Python 3.9+ で外部ソルバーなしに、サンプルの形状・格子ログ・定常収束性をまとめて点検できます。
+
+```sh
+python skills/open-cae-orchestrator/scripts/run.py review --stl examples/tetrahedron.stl --mesh examples/checkMesh.log --log examples/steady.log --monitor examples/monitor.csv --window 3 --residual 1e-4 --continuity 1e-5 --span 0.01
+```
+
+Open review/report.md for the report and review/manifest.json for the stage results. These synthetic data illustrate file formats. The thresholds are examples. Select project-specific acceptance criteria. Use a new directory on each run.
+
+スキルを単独で使うには必要なフォルダをそのままコピーしてください。第6・7弾は各フォルダの requirements.txt、第9弾は pvpython、第15弾は FreeCAD の Python モジュールが必要です。計算実行は信頼できる作業用コピーでのみ行います。第11・16・17・18弾の外部計算は --execute の明示が必要です。
 
 ## STL Geometry Inspector · v0.2.0
 
