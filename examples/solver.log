@@ -1,0 +1,5 @@
+Time = 0.1
+smoothSolver: Solving for Ux, Initial residual = 0.5, Final residual = 1e-05, No Iterations 3
+GAMG: Solving for p, Initial residual = 0.2, Final residual = 0.001, No Iterations 4
+GAMG: Solving for p, Initial residual = 0.03, Final residual = 0.0002, No Iterations 2
+End
