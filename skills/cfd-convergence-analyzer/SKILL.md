@@ -27,3 +27,7 @@ Requires numpy and scipy. Use time,value CSV in acquisition order. Later restart
 ## N06 · [実行例 / Usage](../../EXECUTION.md)
 
 scripts/period.py で周期と自己相関時間を推定し、欠測を確認します。
+
+## [Operations](../../OPERATIONS.md)
+
+Use scripts/cycles.py for cycle-mean confidence intervals with a known period. Check for inter-cycle dependence.

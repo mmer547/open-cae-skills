@@ -1,5 +1,7 @@
 # Open CAE Skills
 
+[N11–N20 計算復旧・資源監視・並列数変更・周期統計・境界層・非定常解析](OPERATIONS.md)
+
 オープンソースCAEの作業を支援する、個別に導入できるAIエージェント用スキル集です。
 
 ## 計算実行 / CAE Execution Manager

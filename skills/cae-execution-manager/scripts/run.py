@@ -16,7 +16,8 @@ import time
 from pathlib import Path
 
 import adapters
-from external import write_case
+import checkpoints
+from external import transient, write_case
 
 root = Path(__file__).resolve().parents[2]
 
@@ -55,17 +56,34 @@ def identify(job):
     if "analysis" in job:
         return adapters.plan(job)
     common = set(
-        "name ranks retries checkpoint solver limits max_co residual_ceiling extend slice_z cap".split()
+        "name ranks retries checkpoint solver limits max_co residual_ceiling extend slice_z cap required_fields".split()
     )
     specific = (
         {"case"}
         if "case" in job
-        else set("stl speed nu end spacing target area".split())
+        else set(
+            "stl speed nu end spacing target area layer_height layers dt sst intensity mixing_length".split()
+        )
         if "stl" in job
         else set("speed nu end cells length".split())
     )
     if set(job) - common - specific:
         raise ValueError("unknown job options " + str(set(job) - common - specific))
+    if "layer_height" in job and (
+        not job.get("sst")
+        or not 0 < job["layer_height"] < math.inf
+        or type(job["layers"]) is not int
+        or not 1 <= job["layers"] <= 100
+    ):
+        raise ValueError("invalid layer controls")
+    if "dt" in job and not 0 < job["dt"] < math.inf:
+        raise ValueError("invalid dt")
+    if job.get("sst") and (
+        "dt" not in job
+        or not 0 < job["intensity"] < 1
+        or not 0 < job["mixing_length"] < math.inf
+    ):
+        raise ValueError("incomplete SST inputs")
     if "cd_span" in job.get("limits", {}) and "stl" not in job:
         raise ValueError("Cd requires generated external case")
     for k, default, lo, hi in [
@@ -85,7 +103,7 @@ def identify(job):
         if solver not in ["icoFoam", "simpleFoam", "pimpleFoam"]:
             raise ValueError("unsupported application")
     elif "stl" in job:
-        solver = "simpleFoam"
+        solver = "pimpleFoam" if "dt" in job else "simpleFoam"
         if not Path(job["stl"]).is_file():
             raise ValueError("missing STL")
         if type(job["end"]) is not int or type(job["cap"]) is not int:
@@ -180,12 +198,18 @@ def source_hash(job):
     return ""
 
 
-def execute(job, out, solver, resume):
+def execute(job, out, solver, resume, recover=False):
     name = job["name"]
     d = out / name
     case = d / "case"
     n = job.get("ranks", 1)
     stamp = d / "state.json"
+
+    required = (
+        ["U", "p"]
+        + job.get("required_fields", [])
+        + (["k", "omega", "nut"] if job.get("sst") else [])
+    )
 
     def event(**kw):
         msg = dict(at=time.time(), job=name, **kw)
@@ -220,8 +244,17 @@ def execute(job, out, solver, resume):
                         passed = True
                     if watch:
                         if m := re.match(r"^\s*Time = (\S+)", line):
+                            last_step = float(m[1])
+                            if (
+                                last
+                                and (case if n == 1 else case / "processor0")
+                                .joinpath(last, "U")
+                                .is_file()
+                            ):
+                                checkpoints.index(
+                                    case, n, required, save, before=last_step
+                                )
                             last = m[1]
-                            last_step = float(last)
                             event(step=last)
                             f.flush()
                         if m := re.search(
@@ -289,8 +322,18 @@ def execute(job, out, solver, resume):
         roots = [case / f"processor{i}" for i in range(n)] if n > 1 else [case]
         return digest([folder / t / k for folder in roots for k in ("U", "p")], case)
 
+    staged = d / "prepared"
     if not resume:
-        d.mkdir()
+        if recover and d.exists() and not staged.exists():
+            d.rename(Path(tempfile.mkdtemp(dir=out, prefix="incomplete-")) / "job")
+        if recover and staged.exists():
+            if (d / "input").read_text() != fingerprint:
+                raise ValueError("mesh input changed")
+            if case.exists():
+                case.rename(Path(tempfile.mkdtemp(dir=d, prefix="failed-")) / "case")
+            shutil.copytree(staged, case)
+        else:
+            d.mkdir()
     control = case / "system/controlDict"
     if resume:
         state = json.loads(stamp.read_text())
@@ -300,6 +343,18 @@ def execute(job, out, solver, resume):
             or state["ranks"] != n
         ):
             raise ValueError("restart layout mismatch")
+        if recover or state["status"] == "running":
+            t = checkpoints.index(case, n, required, save, restore=True)
+            if (
+                float(t) >= float(single(control.read_text(), "endTime"))
+                and state["status"] == "running"
+            ):
+                t = checkpoints.index(
+                    case, n, required, save, restore=True, before=float(t)
+                )
+            if t != state.get("latest_written"):
+                state["status"] = "running"
+            event(stage="restored", checkpoint=t)
         if state["status"] in ("complete", "review", "solved"):
             t = snapshot(case, n)
             if t != state["latest_written"] or checkpoint_hash(t) != state["fields"]:
@@ -322,7 +377,9 @@ def execute(job, out, solver, resume):
         work = Path(tempfile.mkdtemp(prefix="attempt-", dir=d))
     else:
         work = Path(tempfile.mkdtemp(prefix="attempt-", dir=d))
-        if "case" in job:
+        if staged.exists():
+            pass
+        elif "case" in job:
             src = Path(job["case"])
             for folder in ["0", "constant", "system"]:
                 if (src / folder).is_symlink() or any(
@@ -332,6 +389,12 @@ def execute(job, out, solver, resume):
                 shutil.copytree(src / folder, case / folder)
         elif "stl" in job:
             write_case(case, job, root)
+            if "dt" in job:
+                transient(case, job)
+            if "layer_height" in job:
+                from layers import configure
+
+                configure(case, job["layer_height"], job["layers"])
         else:
             args = [
                 str(x)
@@ -350,10 +413,27 @@ def execute(job, out, solver, resume):
         if "checkpoint" in job and "stl" not in job:
             edit(control, "writeControl", "timeStep")
             edit(control, "writeInterval", job["checkpoint"])
+
+        def stage(key):
+            temp = work / ("saved-" + key)
+            shutil.copytree(case, temp)
+            temp.rename(d / key)
+
+        if not staged.exists():
+            (d / "input").write_text(fingerprint)
+            stage("prepared")
+        for key in ["snapped", "blocked"]:
+            if (d / key).exists():
+                shutil.copytree(d / key, case, dirs_exist_ok=True)
+                break
         if not (case / "constant/polyMesh").exists():
             call(["blockMesh"], "blockMesh")
-        if (case / "system/snappyHexMeshDict").exists():
+            stage("blocked")
+        if (case / "system/snappyHexMeshDict").exists() and not (
+            d / "snapped"
+        ).exists():
             call(["snappyHexMesh", "-overwrite"], "snappyHexMesh")
+            stage("snapped")
         call(["checkMesh"], "checkMesh")
         chk = (work / "checkMesh.log").read_text()
         if "Mesh OK." not in chk or "Failed " in chk:
@@ -377,6 +457,8 @@ def execute(job, out, solver, resume):
         shutil.copyfile(d / state["attempt"] / state["log"], log)
         state["attempt"] = work.name
     else:
+        if not resume:
+            checkpoints.index(case, n, required, save)
         state.update(status="running", attempt=work.name)
         save(stamp, state)
         for i in range(job.get("retries", 0) + 1):
@@ -413,7 +495,12 @@ def execute(job, out, solver, resume):
         if n > 1:
             call(["reconstructPar", "-latestTime"], "reconstructPar")
         log = work / (label + ".log")
+        checkpoints.index(case, n, required, save)
         state["latest_written"] = snapshot(case, 1)
+        if state["latest_written"] not in json.loads(
+            (d / "checkpoints.json").read_text()
+        ):
+            raise ValueError("required fields missing")
         if float(state["latest_written"]) <= float(
             single(control.read_text(), "startTime")
         ):
@@ -465,7 +552,10 @@ def main():
         "--prefix", type=Path, help="trusted setup prefix for tension, heat, airfoil"
     )
     p.add_argument("--resume", action="store_true")
+    p.add_argument("--recover", action="store_true")
     a = p.parse_args()
+    if a.recover:
+        a.resume = True
     out = a.out.resolve()
     jobs = json.loads(a.batch.read_text())["jobs"]
     if (
@@ -505,6 +595,7 @@ def main():
                         out,
                         plan[name],
                         a.resume and (out / name / "state.json").exists(),
+                        a.recover,
                     )
                 )
                 save(out / "batch.json", statuses)

@@ -13,6 +13,11 @@ p.add_argument("--cache", type=Path, required=True)
 p.add_argument(
     "--profile", choices=["1912", "2412", "su2", "ccx", "elmer", "all"], default="all"
 )
+p.add_argument(
+    "--probe",
+    action="store_true",
+    help="check package origins and fail on unreachable files",
+)
 p.add_argument("--install", action="store_true")
 a = p.parse_args()
 if platform.system() != "Linux" or platform.machine() != "x86_64":
@@ -85,6 +90,11 @@ for entry in (
     if a.profile not in ["all", prof]:
         continue
     print(prof, name, flush=True)
+    if a.probe:
+        subprocess.run(
+            ["curl", "-fsSIL", "--max-time", "30", "-o", "/dev/null", url + name],
+            check=True,
+        )
     if not a.install:
         continue
     archive = a.cache / name

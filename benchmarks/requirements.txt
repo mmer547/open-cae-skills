@@ -8,3 +8,4 @@ gmsh==5.0.0
 pymeshlab==2025.7.post1
 rtree
 scikit-learn==1.8.0
+psutil==7.2.2

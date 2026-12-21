@@ -38,3 +38,13 @@ jobs:
             runs/**/result.json
             runs/**/*.log
           retention-days: 14
+  container-build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: docker build -f containers/Dockerfile -t cae-test .
+      - run: docker run --rm cae-test
+      - run: docker run --rm cae-test bash benchmarks/transient.sh env runs/sst

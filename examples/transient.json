@@ -1,0 +1,21 @@
+{
+  "jobs": [
+    {
+      "name": "body",
+      "stl": "tetrahedron.stl",
+      "speed": 1,
+      "nu": 0.0001,
+      "area": 0.5,
+      "spacing": 0.32,
+      "target": 0.08,
+      "cap": 80000,
+      "end": 10,
+      "checkpoint": 5,
+      "retries": 1,
+      "dt": 0.001,
+      "sst": true,
+      "intensity": 0.05,
+      "mixing_length": 0.07
+    }
+  ]
+}

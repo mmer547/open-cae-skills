@@ -38,3 +38,7 @@ Use the trusted benchmarks/naca.cfg protocol with one Hicks–Henne variable, SU
 ## N01 · [実行例 / Usage](../../EXECUTION.md)
 
 benchmarks/sensitivity.py で格子・位置・差分幅を掃引し、負の抗力と勾配不一致を隔離します。
+
+## [Operations](../../OPERATIONS.md)
+
+Use the execution manager to resume verified-input design stages. Only reuse trusted prior outputs.

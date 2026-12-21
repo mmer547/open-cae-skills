@@ -10,6 +10,7 @@ import subprocess
 from pathlib import Path
 
 p = argparse.ArgumentParser(description=__doc__)
+p.add_argument("--previous", type=Path)
 p.add_argument("config", type=Path)
 p.add_argument("mesh", type=Path)
 p.add_argument("out", type=Path)
@@ -21,7 +22,15 @@ a = p.parse_args()
 if not (0 < a.delta < 1 and 0 < a.step < 1 and 0 < a.rtol < 1):
     p.error("invalid step or tolerance")
 base = a.config.read_text()
+import hashlib
+
+stamp = hashlib.sha256(
+    a.mesh.read_bytes() + base.encode() + str((a.delta, a.step)).encode()
+).hexdigest()
+if a.previous and (a.previous / "inputs").read_text() != stamp:
+    p.error("different SU2 inputs")
 a.out.mkdir()
+(a.out / "inputs").write_text(stamp)
 
 
 def config(folder, **updates):
@@ -52,6 +61,13 @@ def result(d, adj=False):
 
 def solve(name, change=0):
     d = a.out / name
+    if a.previous:
+        prior = a.previous / name
+        if (prior / "finished").is_file() and (prior / "finished").read_text() == str(
+            change
+        ):
+            shutil.copytree(prior, d)
+            return result(d)
     d.mkdir()
     shutil.copyfile(a.mesh, d / "grid.su2")
     if change:
@@ -59,7 +75,10 @@ def solve(name, change=0):
         run(d, "SU2_DEF")
     config(d, MESH_FILENAME="deformed.su2" if change else "grid.su2")
     run(d, "SU2_CFD")
-    return result(d)
+    values = result(d)
+    if name != "base":
+        (d / "finished").write_text(str(change))
+    return values
 
 
 data = {"baseline": solve("base")}
@@ -68,10 +87,12 @@ if data["baseline"]["CD"] < 0:
     (a.out / "comparison.json").write_text(json.dumps(data))
     raise SystemExit(1)
 d = a.out / "base"
-config(d, MATH_PROBLEM="DISCRETE_ADJOINT", CONV_FILENAME="adj")
-run(d, "SU2_CFD_AD")
-result(d, True)
-run(d, "SU2_DOT_AD")
+if not (d / "finished").exists():
+    config(d, MATH_PROBLEM="DISCRETE_ADJOINT", CONV_FILENAME="adj")
+    run(d, "SU2_CFD_AD")
+    result(d, True)
+    run(d, "SU2_DOT_AD")
+    (d / "finished").write_text("0")
 g = float((d / "gradient.dat").read_text().strip().splitlines()[-1])
 if not math.isfinite(g):
     p.error("invalid derivative")

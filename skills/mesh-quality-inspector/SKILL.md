@@ -27,3 +27,7 @@ Requires VTK and matplotlib. Use an ASCII cellSet and an internal serial VTU exp
 ## N04 · [実行例 / Usage](../../EXECUTION.md)
 
 scripts/partitions.py で領域別の原番号を追跡し、faceSet と cellSet を投影します。
+
+## [Operations](../../OPERATIONS.md)
+
+Use scripts/section.py to assign global boundary face IDs and extract arbitrary planar sections.

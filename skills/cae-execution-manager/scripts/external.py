@@ -125,3 +125,58 @@ relaxationFactors { fields { p 0.3; } equations { U 0.7; } }""",
         ],
         check=True,
     )
+
+
+def transient(case, job):
+    dt = job["dt"]
+    speed = job["speed"]
+
+    def change(name, old, new):
+        path = case / name
+        path.write_text(path.read_text().replace(old, new))
+
+    change("system/controlDict", "simpleFoam", "pimpleFoam")
+    change("system/controlDict", "deltaT 1;", f"deltaT {dt};")
+    change(
+        "system/controlDict", f"endTime {job['end']};", f"endTime {job['end'] * dt};"
+    )
+    change("system/fvSchemes", "steadyState", "Euler")
+    change("system/fvSolution", "SIMPLE", "PIMPLE")
+    change(
+        "system/fvSolution",
+        "nNonOrthogonalCorrectors",
+        "nOuterCorrectors 1; nCorrectors 2; nNonOrthogonalCorrectors",
+    )
+    change(
+        "system/fvSolution",
+        "solvers {",
+        """solvers {
+pFinal {solver GAMG; tolerance 1e-8; relTol 0; smoother GaussSeidel;}
+"(UFinal|k|omega|kFinal|omegaFinal)" {solver smoothSolver; smoother symGaussSeidel; tolerance 1e-8; relTol 0;}""",
+    )
+    if job.get("sst"):
+        change(
+            "constant/turbulenceProperties",
+            "laminar;",
+            "RAS; RAS { RASModel kOmegaSST; turbulence on; printCoeffs on; }",
+        )
+        change(
+            "system/fvSchemes",
+            "divSchemes {",
+            "divSchemes { div(phi,k) Gauss upwind; div(phi,omega) Gauss upwind;",
+        )
+        k = 1.5 * (job["intensity"] * speed) ** 2
+        omega = k**0.5 / 0.09**0.25 / job["mixing_length"]
+        for field, dim, val, wall in [
+            ("k", "2 -2", k, "kqRWallFunction"),
+            ("omega", "0 -1", omega, "omegaWallFunction"),
+            ("nut", "2 -1", k / omega, "nutkWallFunction"),
+        ]:
+            inlet = "calculated" if field == "nut" else "fixedValue"
+            (
+                case / "0" / field
+            ).write_text(f"""FoamFile {{version 2.0; format ascii; class volScalarField; object {field};}}
+dimensions [0 {dim} 0 0 0 0]; internalField uniform {val};
+boundaryField {{ inlet {{type {inlet}; value uniform {val};}} outlet {{type zeroGradient;}}
+sides {{type zeroGradient;}} "body.*" {{type {wall}; value uniform {val};}} }}
+""")

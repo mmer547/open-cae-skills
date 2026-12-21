@@ -15,3 +15,7 @@ Use the full repository on Linux. Read [the execution guide](../../EXECUTION.md)
 5. Read batch.json, failure.json if present, each state.json and the corresponding attempt's metrics and report. Report physical units, retries, mesh checks, actual final time, review flags and limits. Distinguish completion from demonstrated convergence. State any missing validation.
 
 実計算を依頼された場合のみ実行してください。未指定の物性、乱流モデル、単位、判定値を例題から実案件へ転用しないでください。計算値と理論値を分け、検証範囲と未確認点を報告します。
+
+## [Operations](../../OPERATIONS.md)
+
+Use supervise.py for resource limits, --recover for verified rollback, cluster.py for Slurm or repartition, and layers.py for bounded SST mesh updates. Check the review status and distinguish regression values from measurements.

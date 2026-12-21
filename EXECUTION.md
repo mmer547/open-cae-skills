@@ -1,5 +1,7 @@
 # CAE Execution Manager · 第21弾
 
+[N11–N20 計算復旧・資源監視・並列数変更・周期統計・境界層・非定常解析](OPERATIONS.md)
+
 [スキル](skills/cae-execution-manager/SKILL.md) は実行を担当し、第20弾は結果の点検を担当します。リポジトリ全体を取得してルートから実行します。サンプルは小規模な機能試験です。
 
 ## 実行環境

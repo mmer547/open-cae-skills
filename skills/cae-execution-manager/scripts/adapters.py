@@ -3,10 +3,13 @@
 import hashlib
 import json
 import math
+import shutil
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
+
+from checkpoints import manifest
 
 templates = {
     "tension": ("ccx", "calculix-assistant", "length width height force young poisson"),
@@ -51,8 +54,10 @@ def run(job, out, prefix, resume, root, save):
     if profile == "su2":
         for key in ["config", "mesh"]:
             h.update(hashlib.sha256(Path(job[key]).read_bytes()).digest())
+    previous = None
     if resume and stamp.is_file():
         prev = json.loads(stamp.read_text())
+        previous = d / prev["attempt"] / "case"
         if prev["input"] != h.hexdigest():
             raise ValueError("changed analysis")
         if prev["status"] in ["complete", "review"]:
@@ -89,10 +94,28 @@ def run(job, out, prefix, resume, root, save):
         cmd.extend([scripts / "run.py", work / "case"])
         for key in fields.split():
             cmd.extend(["--" + key, str(job[key])])
-    with (work / "solver.log").open("x") as log:
-        subprocess.run(
-            cmd + ["--execute"], stdout=log, stderr=subprocess.STDOUT, check=True
-        )
+    if profile == "su2" and previous and (previous / "inputs").exists():
+        cmd.extend(["--previous", previous])
+    if previous and prev.get("status") == "solved":
+        if (
+            manifest(previous, []) != prev["files"]
+            or hashlib.sha256((previous.parent / "solver.log").read_bytes()).hexdigest()
+            != prev["loghash"]
+        ):
+            raise ValueError("modified solver output")
+        shutil.copytree(previous, work / "case")
+        shutil.copyfile(previous.parent / "solver.log", work / "solver.log")
+    else:
+        with (work / "solver.log").open("x") as log:
+            subprocess.run(
+                cmd + ["--execute"], stdout=log, stderr=subprocess.STDOUT, check=True
+            )
+    state.update(
+        status="solved",
+        files=manifest(work / "case", []),
+        loghash=hashlib.sha256((work / "solver.log").read_bytes()).hexdigest(),
+    )
+    save(stamp, state)
     data = json.loads((work / "solver.log").read_text().strip().splitlines()[-1])
     status = "complete"
     if profile == "elmer":
