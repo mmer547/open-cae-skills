@@ -1,0 +1,16 @@
+{
+  "jobs": [
+    {
+      "name": "serial",
+      "length": 0.1,
+      "speed": 1,
+      "nu": 0.01,
+      "cells": 20,
+      "end": 0.1,
+      "checkpoint": 10,
+      "ranks": 1,
+      "retries": 1,
+      "max_co": 0.25
+    }
+  ]
+}

@@ -1,0 +1,23 @@
+{
+  "jobs": [
+    {
+      "name": "body",
+      "stl": "tetrahedron.stl",
+      "speed": 1,
+      "nu": 0.1,
+      "area": 0.5,
+      "spacing": 0.32,
+      "target": 0.08,
+      "cap": 80000,
+      "end": 120,
+      "checkpoint": 20,
+      "retries": 1,
+      "limits": {
+        "window": 10,
+        "residual": 0.001,
+        "continuity": 1e-05,
+        "cd_span": 0.01
+      }
+    }
+  ]
+}

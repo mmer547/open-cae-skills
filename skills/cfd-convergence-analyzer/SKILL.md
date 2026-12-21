@@ -23,3 +23,7 @@ python scripts/statistics_window.py monitor.csv --block 1 --start 0
 ```
 
 Requires numpy and scipy. Use time,value CSV in acquisition order. Later restarts replace overlapping earlier samples. Choose a block duration covering complete periods and exceeding the correlation scale. Linear interpolation and trapezoidal integration weight by duration. The final partial block is dropped. The approximate Student t interval needs at least three effectively independent block means. Check gaps and stationarity before interpreting.
+
+## N06 · [実行例 / Usage](../../EXECUTION.md)
+
+scripts/period.py で周期と自己相関時間を推定し、欠測を確認します。

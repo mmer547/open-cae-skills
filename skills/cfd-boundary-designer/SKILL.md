@@ -23,3 +23,7 @@ python scripts/layers.py yPlus --patch upperWall --first 0.0002 --target 1 --gro
 ```
 
 Read an ASCII nonuniform scalar patch or omit --patch and supply CSV with yplus. Scale current first-layer thickness in metres by target / observed P95 at fixed friction velocity. Equal face weights, identical starting heights and full layer coverage are assumptions. Base excludes proposed layers. Always validate realized count and y+ after remeshing.
+
+## N07 · [実行例 / Usage](../../EXECUTION.md)
+
+scripts/patch_budget.py で面積加重の第一層厚さと実際の層欠落率を計算します。

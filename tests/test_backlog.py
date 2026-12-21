@@ -263,3 +263,163 @@ class Extended(unittest.TestCase):
         subprocess.run(
             [sys.executable, ROOT / "benchmarks/pareto.py"], check=True, timeout=120
         )
+
+    def test_plan(self):
+        args = ["cae-execution-manager", "run"]
+        self.assertEqual(
+            self.cli(*args, EX / "batch.json", "trial"),
+            {"serial": "icoFoam", "parallel": "icoFoam"},
+        )
+        self.assertEqual(
+            self.cli(*args, EX / "external.json", "trial"), {"body": "simpleFoam"}
+        )
+        self.assertFalse((self.d / "trial").exists())
+        self.cli(*args, EX / "extend.json", "trial", code=2)
+
+    def test_repair_history(self):
+        import fcntl
+
+        args = [
+            "open-cae-orchestrator",
+            "run",
+            "inspection",
+            "--mesh",
+            EX / "checkMesh.log",
+        ]
+        self.cli(*args)
+        d = self.d / "inspection"
+        with (d / ".lock").open("a") as f:
+            fcntl.flock(f, fcntl.LOCK_EX)
+            self.assertIn("already running", self.cli(*args, "--resume", code=2))
+        (d / "cache/mesh-quality-inspector.json").write_text("{")
+        with (d / "history.jsonl").open("a") as f:
+            f.write('{"start":')
+        self.assertEqual(self.cli(*args, "--resume")["reused"], [])
+        for line in (d / "history.jsonl").read_text().splitlines():
+            json.loads(line)
+
+    def test_area(self):
+        r = self.cli(
+            "cfd-boundary-designer",
+            "patch_budget",
+            EX / "patches.csv",
+            "--target",
+            1,
+            "--growth",
+            1.2,
+            "--thickness",
+            0.002,
+            "--base",
+            500,
+            "--cap",
+            1000,
+            "--actual",
+            1001,
+        )
+        self.assertTrue(r["actual_over_cap"])
+        self.assertEqual(r["patches"]["top"]["missing_area_fraction"], 0.25)
+        self.assertAlmostEqual(r["patches"]["top"]["first_m"], 0.000875)
+
+    @EXT
+    def test_period(self):
+        import math
+
+        csv = self.d / "trace.csv"
+        csv.write_text(
+            "time,value\n"
+            + "".join(f"{i},{math.sin(i * math.pi / 5)}\n" for i in range(100))
+            + "100,\n"
+        )
+        result = self.cli("cfd-convergence-analyzer", "period", csv)
+        self.assertIn("missing", result["warnings"])
+        self.assertAlmostEqual(result["period"], 10)
+
+    @EXT
+    def test_selection(self):
+        (self.d / "data").write_text("x,f\n0,1\n1,2\n2,3\n")
+        (self.d / "pool").write_text("x,g\n1,0\n3,1\n4,0\n5,0\n")
+        r = self.cli(
+            "cae-optimization",
+            "batch",
+            "data",
+            "pool",
+            "--axes",
+            "x",
+            "--minimize",
+            "f",
+            "--limit",
+            "g",
+            0,
+            "--size",
+            2,
+        )
+        self.assertEqual(sorted(row["x"] for row in r), [4, 5])
+
+    @EXT
+    def test_protected(self):
+        s = (EX / "tetrahedron.stl").read_text()
+        (self.d / "open.stl").write_text(
+            s[: s.rindex("  facet normal")] + "endsolid tetrahedron\n"
+        )
+        (self.d / "loops").write_text("[[[1,0,0],[0,1,0],[0,0,1]]]")
+        r = self.cli(
+            "stl-geometry-repair",
+            "protect",
+            "open.stl",
+            "loops",
+            "out.stl",
+            "--tolerance",
+            0.001,
+        )
+        self.assertEqual(r, {"preserved": 1, "added_faces": 0})
+
+    @EXT
+    def test_labels(self):
+        import vtk
+
+        items = []
+        for kind in ["cell", "face"]:
+            src = vtk.vtkPlaneSource()
+            src.Update()
+            m = src.GetOutput()
+            ids = vtk.vtkIntArray()
+            ids.SetName(kind + "ID")
+            ids.InsertNextValue(7)
+            m.GetCellData().AddArray(ids)
+            writer = vtk.vtkXMLPolyDataWriter()
+            writer.SetInputData(m)
+            writer.SetFileName(str(self.d / (kind + ".vtp")))
+            self.assertTrue(writer.Write())
+            (self.d / kind).write_text("class " + kind + "Set; 1 (7)")
+            items.append(dict(region=kind, set=kind, pieces=[kind + ".vtp"]))
+        (self.d / "spec").write_text(json.dumps(items))
+        r = self.cli(
+            "mesh-quality-inspector", "partitions", "spec", "image.png", "--z", 0
+        )
+        self.assertEqual(r, [["cell", "cell", 7], ["face", "face", 7]])
+        (self.d / "values.json").write_text('{"value": 1}')
+        self.cli(
+            "cae-report-generator",
+            "run",
+            "test.md",
+            "values.json",
+            "--figure",
+            "image.png",
+            "--bundle",
+        )
+        self.assertIn("test-0.png", (self.d / "test.md").read_text())
+        self.assertIn("data:image/png;base64,", (self.d / "test.html").read_text())
+
+    @EXT
+    def test_touch(self):
+        s = json.loads((EX / "assembly.json").read_text())
+        s[0]["name"] = "plate"
+        s[1]["origin"][2] = 5
+        (self.d / "pair").write_text(json.dumps(s))
+        result = self.cli(
+            "freecad-parametric-designer", "assembly", "pair", "touch.step"
+        )
+        self.assertEqual(result["pairs"][0]["kind"], "contact")
+        self.assertIn(
+            "MANIFOLD_SOLID_BREP('plate'", (self.d / "touch.step").read_text()
+        )

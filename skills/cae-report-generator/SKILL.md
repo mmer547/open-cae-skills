@@ -23,3 +23,7 @@ python scripts/run.py review.md result.json --figure overlay.png
 ```
 
 Repeat --figure for multiple PNGs. Images are embedded as data URIs in Markdown. Use a compatible viewer. Inspect metadata and paths before external sharing.
+
+## N10 · [実行例 / Usage](../../EXECUTION.md)
+
+--bundle で相対画像付きMarkdownと画像内蔵HTMLを生成します。

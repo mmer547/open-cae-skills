@@ -151,3 +151,7 @@ STL・OpenFOAMケース・格子・収束性の点検を連携し報告書を作
 ```sh
 python skills/open-cae-orchestrator/scripts/run.py review --case cavity --mesh examples/checkMesh.log --stl examples/tetrahedron.stl --log examples/steady.log --monitor examples/monitor.csv --window 3 --residual 1e-4 --continuity 1e-5 --span 0.01
 ```
+
+### 21. [cae-execution-manager](skills/cae-execution-manager/SKILL.md)
+
+[実行環境の準備、計算と再開、N01–N10のコマンド](EXECUTION.md) · Linux x86-64. Preview with `python skills/cae-execution-manager/scripts/run.py examples/batch.json runs/demo`.

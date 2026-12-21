@@ -1,0 +1,40 @@
+name: Weekly CAE solver regression
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 21 * * 0'
+permissions:
+  contents: read
+jobs:
+  pinned:
+    runs-on: ubuntu-latest
+    container: debian:trixie
+    timeout-minutes: 40
+    steps:
+      - name: Prepare system tools
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates curl bzip2 git python3 python3-venv python-is-python3 python3-vtk9 openmpi-bin libmetis5 libgfortran5 libfftw3-double3 libglu1-mesa libgl1 liblapack3
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Prepare pinned packages
+        shell: bash
+        run: |
+          curl -fsSL https://micro.mamba.pm/api/micromamba/linux-64/2.10.0 -o mm.tar.bz2
+          echo '9a97976244929bbae28fb1fae504e74a3e7e6d1932870e3a03321f01b7fbd07b  mm.tar.bz2' | sha256sum -c -
+          tar -xjf mm.tar.bz2 bin/micromamba
+          PATH="$PWD/bin:$PATH" python skills/cae-execution-manager/scripts/setup.py prefix --cache archives --install
+      - name: Solver regressions
+        shell: bash
+        run: bash benchmarks/regression.sh prefix runs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: solver-evidence
+          path: |
+            benchmarks/packages.sha256
+            runs/deltas.json
+            runs/**/result.json
+            runs/**/*.log
+          retention-days: 14

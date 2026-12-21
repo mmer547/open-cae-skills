@@ -63,6 +63,10 @@ def solve(name, change=0):
 
 
 data = {"baseline": solve("base")}
+if data["baseline"]["CD"] < 0:
+    data["status"] = "negative_drag"
+    (a.out / "comparison.json").write_text(json.dumps(data))
+    raise SystemExit(1)
 d = a.out / "base"
 config(d, MATH_PROBLEM="DISCRETE_ADJOINT", CONV_FILENAME="adj")
 run(d, "SU2_CFD_AD")
@@ -77,7 +81,7 @@ data.update(projected=g, finite_difference=fd, relative_error=err)
 if err <= a.rtol and g * fd > 0:
     dx = -math.copysign(a.step, g)
     new = solve("trial", dx)
-    data.update(change=dx, trial=new, improved=new["CD"] < data["baseline"]["CD"])
+    data.update(change=dx, trial=new, improved=0 <= new["CD"] < data["baseline"]["CD"])
 else:
     data["status"] = "gradient_mismatch"
 (a.out / "comparison.json").write_text(json.dumps(data, indent=2))

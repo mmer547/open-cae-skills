@@ -23,3 +23,7 @@ python scripts/assembly.py assembly.json parts.step
 ```
 
 Use a JSON array of plates with size [X,Y,Z], origin [X,Y,Z], fillet radius on vertical edges and holes [[local X,local Y,diameter]]. Values are mm. Intersection volumes above 1e-7 mm³ use zero-based solid indices after STEP import, not original part IDs. Touching alone is not volumetric interference.
+
+## N09 · [実行例 / Usage](../../EXECUTION.md)
+
+scripts/assembly.py は name と --tol を受け取り、部品名付きSTEPと接触・すきま・干渉の分類を出力します。

@@ -23,3 +23,7 @@ python ../stl-geometry-inspector/scripts/topology.py original.stl --after repair
 ```
 
 Use the sibling inspector and its optional dependencies. Compare areas and classified boundaries before accepting a repair. Preserve intentional openings.
+
+## N05 · [実行例 / Usage](../../EXECUTION.md)
+
+scripts/protect.py で指定した開口輪郭を保護して小穴を補修します。

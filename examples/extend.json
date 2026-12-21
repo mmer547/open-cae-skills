@@ -1,0 +1,4 @@
+{"jobs":[
+  {"name":"serial","length":0.1,"speed":1,"nu":0.01,"cells":20,"extend":0.2,"end":0.1,"checkpoint":10,"ranks":1,"retries":1},
+  {"name":"parallel","length":0.1,"speed":1,"nu":0.01,"cells":20,"extend":0.2,"end":0.1,"checkpoint":10,"ranks":2}
+]}

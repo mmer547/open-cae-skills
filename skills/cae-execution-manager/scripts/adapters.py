@@ -1,0 +1,144 @@
+"""Run supported non-OpenFOAM templates in isolated child environments."""
+
+import hashlib
+import json
+import math
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+templates = {
+    "tension": ("ccx", "calculix-assistant", "length width height force young poisson"),
+    "heat": ("elmer", "elmer-fem-assistant", "length height hot cold k"),
+    "airfoil": ("su2", "su2-assistant", "mesh config"),
+}
+
+
+def plan(job):
+    profile, skill, fields = templates[job["analysis"]]
+    if set(job) != {"analysis", "name", *fields.split()}:
+        raise ValueError("expected " + fields)
+    for k in fields.split():
+        if profile == "su2":
+            if not Path(job[k]).is_file():
+                raise ValueError("missing " + k)
+        elif not math.isfinite(job[k]) or (
+            not -1 < job[k] < 0.5 if k == "poisson" else job[k] <= 0
+        ):
+            raise ValueError(k)
+    if profile == "elmer" and job["hot"] <= job["cold"]:
+        raise ValueError("temperature order")
+    return profile
+
+
+def run(job, out, prefix, resume, root, save):
+    profile, skill, fields = templates[job["analysis"]]
+    d = out / job["name"]
+    stamp = d / "state.json"
+    h = hashlib.sha256(json.dumps(job, sort_keys=True).encode())
+    cmd = []
+    if prefix:
+        script = prefix.resolve() / (profile + ".sh")
+        h.update(script.read_bytes())
+        cmd = [
+            "bash",
+            "-ec",
+            'source "$1" && shift && exec "$@"',
+            "environment",
+            str(script),
+        ]
+    if profile == "su2":
+        for key in ["config", "mesh"]:
+            h.update(hashlib.sha256(Path(job[key]).read_bytes()).digest())
+    if resume and stamp.is_file():
+        prev = json.loads(stamp.read_text())
+        if prev["input"] != h.hexdigest():
+            raise ValueError("changed analysis")
+        if prev["status"] in ["complete", "review"]:
+            return prev
+    else:
+        d.mkdir()
+    work = Path(tempfile.mkdtemp(prefix="attempt-", dir=d))
+    state = dict(
+        input=h.hexdigest(), attempt=work.name, solver=profile, status="running"
+    )
+    save(stamp, state)
+
+    def record():
+        with (out / "events.jsonl").open("a") as stream:
+            print(
+                json.dumps(
+                    dict(
+                        job=job["name"],
+                        stage=state["status"],
+                        log=str(work / "solver.log"),
+                    )
+                ),
+                file=stream,
+            )
+
+    record()
+    scripts = root / skill / "scripts"
+    cmd.append(sys.executable)
+    if profile == "su2":
+        cmd.extend(
+            [scripts / "verify_step.py", job["config"], job["mesh"], work / "case"]
+        )
+    else:
+        cmd.extend([scripts / "run.py", work / "case"])
+        for key in fields.split():
+            cmd.extend(["--" + key, str(job[key])])
+    with (work / "solver.log").open("x") as log:
+        subprocess.run(
+            cmd + ["--execute"], stdout=log, stderr=subprocess.STDOUT, check=True
+        )
+    data = json.loads((work / "solver.log").read_text().strip().splitlines()[-1])
+    status = "complete"
+    if profile == "elmer":
+        import vtk
+
+        reader = vtk.vtkXMLUnstructuredGridReader()
+        reader.SetFileName(str(next((work / "case/mesh").glob("temperature*.vtu"))))
+        reader.Update()
+        output = reader.GetOutput()
+        i = output.FindPoint(job["length"] / 2, job["height"] / 2, 0)
+        if (
+            i < 0
+            or math.dist(output.GetPoint(i), (job["length"] / 2, job["height"] / 2, 0))
+            > 1e-6
+        ):
+            raise ValueError("centre missing")
+        data["computed_mid_K"] = (
+            output.GetPointData().GetArray("temperature").GetTuple1(i)
+        )
+        if abs(data["computed_mid_K"] - data["reference_mid_K"]) > 1e-5:
+            status = "review"
+    if profile == "ccx" and (
+        len(data["u_mm"]) != 4
+        or not all(
+            math.isclose(x, data["reference_u_mm"], rel_tol=1e-5) for x in data["u_mm"]
+        )
+    ):
+        status = "review"
+    if profile == "su2" and not data["improved"]:
+        status = "review"
+    save(work / "metrics.json", data)
+    save(work / "input.json", job)
+    subprocess.run(
+        [
+            sys.executable,
+            root / "cae-report-generator/scripts/run.py",
+            work / "summary.md",
+            work / "metrics.json",
+            work / "input.json",
+            "--bundle",
+            "--title",
+            job["name"],
+        ],
+        check=True,
+    )
+    state.update(status=status)
+    save(stamp, state)
+    record()
+    return state

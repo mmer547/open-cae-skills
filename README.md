@@ -2,17 +2,27 @@
 
 オープンソースCAEの作業を支援する、個別に導入できるAIエージェント用スキル集です。
 
+## 計算実行 / CAE Execution Manager
+
+[第21弾の使い方とN01–N10の実装記録](EXECUTION.md) · [スキル定義](skills/cae-execution-manager/SKILL.md)
+
+OpenFOAMの格子生成、並列計算、監視、再試行、再開、結果報告を連携します。CalculiX、Elmer、SU2の例題も同じ一覧に指定できます。全体を取得し、Linuxで次のコマンドを使うと計算を開始せずにソルバー選択を確認できます。
+
+```bash
+python skills/cae-execution-manager/scripts/run.py examples/batch.json runs/demo
+```
+
 ## 拡張機能 / Extended workflows
 
 [11件の実装と実計算の再現手順](benchmarks/README.md) · [次の開発候補](BACKLOG.md)
 
-20スキルに、STL交差検査、格子不良の可視化、時系列統計、不等細分化比GCI、y⁺からの格子提案、複数部品の干渉検出、代理モデル、離散随伴の設計更新、点検の途中再開などを追加しました。外部ツールが必要な機能は各 SKILL.md と検証記録を参照してください。
+第1〜20弾に、STL交差検査、格子不良の可視化、時系列統計、不等細分化比GCI、y⁺からの格子提案、複数部品の干渉検出、代理モデル、離散随伴の設計更新、点検の途中再開などを追加しました。外部ツールが必要な機能は各 SKILL.md と検証記録を参照してください。
 
 The extended suite includes reproducible solver checks for OpenFOAM 1912 and 2412, CalculiX 2.20, Elmer 26.2 and SU2 8.3.0. Read the [benchmark guide](benchmarks/README.md) for the tested cases, error gates and limitations. The basic commands below remain available.
 
 ## スキル一覧 / Catalog
 
-手元の入力データを対象に個別のスキルを選べます。第20弾の統合点検はリポジトリ全体を使います。各スキルは対応するモデルや実行環境を限定しています。
+手元の入力データを対象に個別のスキルを選べます。第20弾の統合点検と第21弾の計算実行はリポジトリ全体を使います。各スキルは対応するモデルや実行環境を限定しています。
 
 [実行例 / Recipes](GUIDE.md) · [検証範囲 / Verification](VERIFICATION.md) · [開発案 / Backlog](BACKLOG.md)
 
@@ -38,6 +48,7 @@ The extended suite includes reproducible solver checks for OpenFOAM 1912 and 241
 | 18 | [su2-assistant](skills/su2-assistant/SKILL.md) | SU2の2D Euler空力解析と離散随伴の設定を作成し履歴を抽出、勾配から設計更新案を作成 | Generate a SU2 inviscid airfoil configuration and a discrete adjoint restart configuration for drag. |
 | 19 | [cae-report-generator](skills/cae-report-generator/SKILL.md) | 解析結果のJSONを出典と単位付きの技術報告書にまとめる | Generate a traceable Markdown report from one or more JSON outputs. |
 | 20 | [open-cae-orchestrator](skills/open-cae-orchestrator/SKILL.md) | STL・OpenFOAMケース・格子・収束性の点検を連携し報告書を作成 | Coordinate inspection stages, record a manifest and build a Markdown report from local results. |
+| 21 | [cae-execution-manager](skills/cae-execution-manager/SKILL.md) | 格子生成、並列計算、監視、再開、報告 | Plan, run and review supported CAE batches. |
 
 ## まず試す / Quick start
 
@@ -49,7 +60,7 @@ python skills/open-cae-orchestrator/scripts/run.py review --stl examples/tetrahe
 
 Open review/report.md for the report and review/manifest.json for the stage results. These synthetic data illustrate file formats. The thresholds are examples. Select project-specific acceptance criteria. Use a new directory on each run.
 
-スキルを単独で使うには必要なフォルダをそのままコピーしてください。第6・7弾は各フォルダの requirements.txt、第9弾は pvpython、第15弾は FreeCAD の Python モジュールが必要です。計算実行は信頼できる作業用コピーでのみ行います。第11・16・17・18弾の外部計算は --execute の明示が必要です。
+スキルを単独で使うには必要なフォルダをそのままコピーしてください。第6・7弾は各フォルダの requirements.txt、第9弾は pvpython、第15弾は FreeCAD の Python モジュールが必要です。計算実行は信頼できる作業用コピーでのみ行います。第11・16・17・18・21弾の外部計算は --execute の明示が必要です。
 
 ## STL Geometry Inspector · v0.2.0
 

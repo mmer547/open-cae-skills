@@ -23,3 +23,7 @@ python scripts/overlay.py internal.vtu highAspectRatioCells failed.png --axes xy
 ```
 
 Requires VTK and matplotlib. Use an ASCII cellSet and an internal serial VTU exported by foamToVTK -with-ids at the same time. Project edges and highlight affected cells in red. Use --assume-order only with verified unchanged cell numbering. Face sets are not cell sets.
+
+## N04 · [実行例 / Usage](../../EXECUTION.md)
+
+scripts/partitions.py で領域別の原番号を追跡し、faceSet と cellSet を投影します。

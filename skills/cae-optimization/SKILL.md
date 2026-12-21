@@ -23,3 +23,7 @@ python scripts/acquire.py measured.csv pool.csv --axes x y --minimize drag mass 
 ```
 
 Needs numpy and scikit-learn. CSV pool must contain feasible continuous designs with identical input columns. A fixed Matérn Gaussian process predicts mean and standard deviation. Select the smallest worst normalized lower confidence bound. Negate maximized responses first. Beta controls exploration. Recompute with the solver before updating the measured front.
+
+## N08 · [実行例 / Usage](../../EXECUTION.md)
+
+scripts/batch.py で既知の制約を満たす複数候補を選択します。

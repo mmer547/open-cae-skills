@@ -1,8 +1,11 @@
 import argparse
-import hashlib, tempfile, uuid
+import fcntl
+import hashlib
 import json
 import subprocess
 import sys
+import tempfile
+import uuid
 from pathlib import Path
 
 p = argparse.ArgumentParser(
@@ -32,6 +35,13 @@ if a.resume:
         p.error("missing history")
 else:
     a.out.mkdir()
+
+
+lock = (a.out / ".lock").open("a")
+try:
+    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+except BlockingIOError:
+    p.error("inspection already running")
 
 
 def digest(path):
@@ -64,8 +74,16 @@ settings = {
 }
 previous = {}
 if a.resume:
-    for line in history.read_text().splitlines():
-        event = json.loads(line)
+    entries = history.read_bytes().splitlines(keepends=True)
+    for index, line in enumerate(entries):
+        try:
+            event = json.loads(line)
+        except (ValueError, UnicodeError):
+            if index != len(entries) - 1:
+                raise
+            (a.out / ("damaged-" + uuid.uuid4().hex)).write_bytes(line)
+            history.write_bytes(b"".join(entries[:-1]))
+            break
         if "settings" in event:
             previous = event["settings"]
 changes = (
@@ -73,6 +91,11 @@ changes = (
     if a.resume
     else {}
 )
+
+
+if a.resume and history.stat().st_size and not history.read_bytes().endswith(b"\n"):
+    with history.open("ab") as tail:
+        tail.write(b"\n")
 
 
 def event(data):
@@ -121,9 +144,21 @@ def run(skill, *args):
         ],
     ]
     if a.resume and keyfile.is_file() and skill != "cae-report-generator":
-        cached = json.loads(keyfile.read_text())
-        if key == cached["key"] and (
-            not log_stage or (csvfile.is_file() and digest(csvfile) == cached["csv"])
+        try:
+            cached = json.loads(keyfile.read_text())
+            if (
+                cached.get("checksum")
+                != hashlib.sha256(
+                    json.dumps(cached["data"], sort_keys=True).encode()
+                ).hexdigest()
+            ):
+                raise ValueError()
+        except (ValueError, KeyError, TypeError, AttributeError):
+            event(dict(rebuilding=name))
+            cached = {"key": None}
+        if key == cached.get("key") and (
+            not log_stage
+            or (csvfile.is_file() and digest(csvfile) == cached.get("csv"))
         ):
             reused.append(name)
             event(dict(reused=name))
@@ -139,7 +174,17 @@ def run(skill, *args):
     data = json.loads(proc.stdout)
     if log_stage:
         tmp.replace(csvfile)
-    save(keyfile, dict(key=key, data=data, csv=digest(csvfile) if log_stage else None))
+    save(
+        keyfile,
+        dict(
+            key=key,
+            data=data,
+            checksum=hashlib.sha256(
+                json.dumps(data, sort_keys=True).encode()
+            ).hexdigest(),
+            csv=digest(csvfile) if log_stage else None,
+        ),
+    )
     event(dict(completed=name))
     return data
 
@@ -216,6 +261,7 @@ run(
 )
 tmp_report.replace(a.out / "report.md")
 save(a.out / "manifest.json", result)
+(a.out / "failure.txt").unlink(missing_ok=True)
 event(dict(finished=result["status"]))
 print(json.dumps(result))
 if result["status"] == "review":

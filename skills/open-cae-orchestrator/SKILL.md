@@ -23,3 +23,7 @@ python scripts/run.py review --mesh checkMesh.log --resume --figure overlay.png
 ```
 
 First run without --resume. On resume repeat all desired inputs. Use a private output directory outside the case. History records paths, hashes and parameter changes. Unchanged successful stages are reused. The report is rebuilt and a modified residual CSV forces log re-extraction. Only inspection stages resume, not external solver states. Never run concurrently in the same output directory.
+
+## N02 · [実行例 / Usage](../../EXECUTION.md)
+
+--resume 時に排他制御、破損した履歴末尾の退避、キャッシュの検査を行います。
