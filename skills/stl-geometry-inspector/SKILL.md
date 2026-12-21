@@ -1,6 +1,6 @@
 ---
 name: stl-geometry-inspector
-description: Inspect ASCII or binary STL surfaces before CAE meshing. Report dimensions, surface area, open and non-manifold edges, degenerate or duplicate facets and inconsistent winding. STLの寸法、開口、重複面、面の向きを格子生成前に点検する。
+description: 自己交差・入れ子・開口の検査。Inspect ASCII or binary STL surfaces before CAE meshing. Report dimensions, surface area, open and non-manifold edges, degenerate or duplicate facets and inconsistent winding. STLの寸法、開口、重複面、面の向きを格子生成前に点検する。
 license: MIT
 ---
 
@@ -39,3 +39,11 @@ Report errors separately from geometry findings.
 Answer in the user's language. Give dimensions, units, area, counts and
 concrete next checks. Do not perform automatic repair or report downstream
 volume mesh quality based on STL alone.
+
+## 自己交差・入れ子・開口の検査
+
+```sh
+python scripts/topology.py before.stl --after repaired.stl --opening 0 0 1 0.01 --png comparison.png
+```
+
+Requires trimesh, rtree, scipy, networkx, matplotlib and PyMeshLab. Red marks intersecting processed faces. Orange marks unclassified boundaries. Only tag intentional openings supplied by the user using the vertex centroid X Y Z and distance tolerance in file units. Green marks matching loops. Pair indices are inner and outer closed components. Nesting is withheld if intersections are detected. Check geometric tolerances independently.

@@ -1,6 +1,6 @@
 ---
 name: su2-assistant
-description: SU2の2D Euler空力解析と離散随伴の設定を作成し履歴を抽出。 Generate a SU2 inviscid airfoil configuration and a discrete adjoint restart configuration for drag.
+description: 離散随伴の検証と再計算。SU2の2D Euler空力解析と離散随伴の設定を作成し履歴を抽出。 Generate a SU2 inviscid airfoil configuration and a discrete adjoint restart configuration for drag.
 license: MIT
 ---
 
@@ -26,3 +26,11 @@ to the supplied bounds. Check the local derivative with a finite difference.
 Regenerate the geometry and mesh, run the direct solver and compare actual
 drag before accepting the change. Reduce the step on regression. The script
 does not perform the projection or certify improvement.
+
+## 離散随伴の検証と再計算
+
+```sh
+python scripts/verify_step.py naca.cfg grid.su2 check --execute
+```
+
+Use the trusted benchmarks/naca.cfg protocol with one Hicks–Henne variable, SU2 8.3.0, and the matching airfoil grid. Run SU2_CFD and SU2_CFD_AD, project with SU2_DOT_AD and compare against two SU2_DEF central perturbations. Refuse sign mismatch or more than 5% relative error by default. Recompute a new trial on agreement. Inspect comparison.json and logs. No lift constraint is enforced.

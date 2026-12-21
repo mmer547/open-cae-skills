@@ -1,5 +1,7 @@
 # 実行例 / Recipes
 
+[追加機能と実計算の手順](benchmarks/README.md) も参照してください。
+
 リポジトリ直下から実行します。入力はすべて例示用です。出力先には未使用の名前を選んでください。第11・20弾の cavity は第10弾で作成します。第8弾は辞書の作成例で、格子生成には背景格子と三角形面の配置、流体側の点の確認が必要です。
 
 Run from the repository root. Use fresh output paths. Steps 11 and 20 rely on the cavity from step 10. Step 8 generates a dictionary only. The coarse ring in step 18 tests marker handling, not aerodynamic accuracy. See each linked skill for units, assumptions and execution options. Steps 1–2 are in the [README](README.md).

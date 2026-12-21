@@ -72,7 +72,7 @@ class Suite(unittest.TestCase):
         self.assertAlmostEqual(data["extrapolated"], 1)
         self.assertAlmostEqual(data["gci_fine_percent"], 1.25 / 1.01)
         self.call(cmd + "1 2 1", 2)
-        self.call(cmd.replace("2 4", "2 5") + "1 2 3", 2)
+        self.call(cmd.replace("2 4", "2 2") + "1 2 3", 2)
 
     def test_snappy(self):
         cmd = "snappyhexmesh-assistant part.stl --base .04 --target .005 --cells 500000 --inside 1 1 1 --out dict"

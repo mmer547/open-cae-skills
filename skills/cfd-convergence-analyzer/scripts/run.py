@@ -24,7 +24,9 @@ bad = False
 with a.log.open(errors="replace") as log:
     for line in log:
         if re.search(
-            r"FOAM FATAL|floating point exception|\b(?:nan|inf)\b", line, re.I
+            r"FOAM FATAL|floating point exception(?! trapping enabled)|\b(?:nan|inf)\b",
+            line,
+            re.I,
         ):
             bad = True
         if m := re.match(r"^\s*Time\s*=\s*(\S+)", line):

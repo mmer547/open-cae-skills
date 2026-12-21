@@ -1,19 +1,21 @@
 # 検証範囲 / Verification matrix
 
+[拡張版の検証記録と版固定の実計算手順](benchmarks/README.md) を参照してください。Python拡張テストは33件合格。以下は初版からの対象範囲です。
+
 初版の検証対象はツールの動作と合成データです。実機の実測値との比較は行っていません。条件・許容値は解析ごとに設定してください。
 
 | # | 確認した内容 / Checked | 限界 / Limits |
 | --- | --- | --- |
 | 1–2 | File layout, residual CSV, ASCII/binary STL, defective inputs | No full dictionary or intersection check |
-| 3–5 | checkMesh excerpts, steady window, known second-order sequence and rejected inputs | Constant refinement ratio only. No transient statistics |
+| 3–5 | checkMesh excerpts, steady window, known second-order sequence and rejected inputs | Unequal ratios and periodic block means covered by extensions |
 | 6 | Closed a missing triangular face, reread STL | No guarantee for arbitrary holes |
 | 7, 15 | FreeCAD STEP round trip, box and plate meshing in Gmsh | Volume and element counts only. No solver quality certification |
-| 8, 10–11 | snappyHexMesh dictionary, lid-driven cavity generation, plan and log diagnosis | No OpenFOAM executable run |
+| 8, 10–11 | snappyHexMesh dictionary, lid-driven cavity generation, plan and log diagnosis | 1912 and 2412 cavity tested. No snappyHexMesh execution |
 | 9 | ParaView 5.13.2 slice, contour and streamlines saved as VTP | PNG rendering not tested |
 | 12–14 | Wall distance, inlet k, seeded design repeatability, constrained Pareto front | Re-evaluate proposals with actual solvers |
-| 16 | C3D8 deck, analytical stress and elongation | ccx not run |
-| 17 | Four triangular elements, analytical heat flux and midpoint temperature | ElmerSolver not run |
-| 18 | Marker validation, two configurations, bounded step on synthetic derivatives | No SU2 run, projection or geometry deformation |
+| 16 | C3D8 deck, analytical stress and elongation | ccx 2.20 displacement checked |
+| 17 | Four triangular elements, analytical heat flux and midpoint temperature | Elmer 26.2 midpoint checked |
+| 18 | Marker validation, two configurations, bounded step on synthetic derivatives | SU2 8.3.0 direct, adjoint, projection, deformation and trial tested |
 | 19–20 | Five inspection stages, CSV, manifest, report and review exit code | Read-only inspection chain. No solver scheduling |
 
 ## Reproduction
@@ -29,7 +31,7 @@ python -m pip install -r skills/stl-geometry-repair/requirements.txt -r skills/g
 CAE_EXTERNAL=1 FREECAD_LIB=/usr/lib/freecad/lib FREECAD_PYTHON=/usr/bin/python3 python -B -m unittest discover -s tests -v
 ```
 
-Full run: 23 tests passed, zero skipped. The plate volume was 15607.3009183 mm³
+Original suite: 23 tests passed, zero skipped. The plate volume was 15607.3009183 mm³
 for 80 × 40 × 5 mm with a 10 mm bore. The example Gmsh run produced 1228
 volume elements for the plate. Counts may vary by mesher version.
 The heat and stress references come from Fourier conduction and uniaxial

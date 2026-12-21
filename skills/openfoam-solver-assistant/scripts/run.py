@@ -23,7 +23,10 @@ def issues(txt):
         for pat, tip in [
             (r"FOAM FATAL IO", "check dictionary or missing field"),
             (r"FOAM FATAL", "inspect fatal context"),
-            (r"floating point exception|\bnan\b", "check fields, mesh and time step"),
+            (
+                r"floating point exception(?! trapping enabled)|\bnan\b",
+                "check fields, mesh and time step",
+            ),
             (r"Failed [1-9]\d* mesh checks?", "review failed mesh sets"),
             (r"segmentation fault", "check build and libraries"),
         ]

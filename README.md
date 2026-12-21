@@ -2,9 +2,17 @@
 
 オープンソースCAEの作業を支援する、個別に導入できるAIエージェント用スキル集です。
 
+## 拡張機能 / Extended workflows
+
+[11件の実装と実計算の再現手順](benchmarks/README.md) · [次の開発候補](BACKLOG.md)
+
+20スキルに、STL交差検査、格子不良の可視化、時系列統計、不等細分化比GCI、y⁺からの格子提案、複数部品の干渉検出、代理モデル、離散随伴の設計更新、点検の途中再開などを追加しました。外部ツールが必要な機能は各 SKILL.md と検証記録を参照してください。
+
+The extended suite includes reproducible solver checks for OpenFOAM 1912 and 2412, CalculiX 2.20, Elmer 26.2 and SU2 8.3.0. Read the [benchmark guide](benchmarks/README.md) for the tested cases, error gates and limitations. The basic commands below remain available.
+
 ## スキル一覧 / Catalog
 
-手元の入力データを対象に個別のスキルを選べます。第20弾の統合点検はリポジトリ全体を使います。新規の18件は初版で、対応するモデルや実行環境を限定しています。
+手元の入力データを対象に個別のスキルを選べます。第20弾の統合点検はリポジトリ全体を使います。各スキルは対応するモデルや実行環境を限定しています。
 
 [実行例 / Recipes](GUIDE.md) · [検証範囲 / Verification](VERIFICATION.md) · [開発案 / Backlog](BACKLOG.md)
 

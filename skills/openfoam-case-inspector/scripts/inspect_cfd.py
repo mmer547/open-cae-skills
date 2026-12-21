@@ -43,7 +43,7 @@ def analyze(path, dest):
                 last[field] = [t,a,b]
                 if out:
                     w.writerow([i,t,field,a,b,k])
-            if re.search(r"FOAM FATAL|floating point exception|segmentation fault|\b(?:nan|inf)\b|Failed \d+ mesh checks|Mesh OK|^\s*End\s*$|continuity errors|Courant Number",line,re.I):
+            if re.search(r"FOAM FATAL|floating point exception(?! trapping enabled)|segmentation fault|\b(?:nan|inf)\b|Failed \d+ mesh checks|Mesh OK|^\s*End\s*$|continuity errors|Courant Number",line,re.I):
                 events.append([i,line.strip()[:350]])
                 if len(events)>60:
                     del events[20]

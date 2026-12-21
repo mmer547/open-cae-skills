@@ -19,7 +19,7 @@ for k, pat, lim in [
     ("cells", r"^\s*cells:\s*", None),
     ("skew", r"Max skewness\s*=\s*", a.max_skew),
     ("angle_deg", r"non-orthogonality Max:\s*", a.max_angle),
-    ("aspect_ratio", r"Max aspect ratio\s*=\s*", None),
+    ("aspect_ratio", r"Max aspect ratio\s*[=:]\s*", None),
     ("min_volume", r"Min volume\s*=\s*", None),
 ]:
     if lim is not None and (not math.isfinite(lim) or lim < 0):

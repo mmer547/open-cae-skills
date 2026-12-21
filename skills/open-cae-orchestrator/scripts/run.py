@@ -1,4 +1,5 @@
 import argparse
+import hashlib, tempfile, uuid
 import json
 import subprocess
 import sys
@@ -13,13 +14,77 @@ for name in ("stl", "case", "mesh", "log", "monitor"):
     p.add_argument("--" + name, type=Path)
 for name in ("window", "residual", "continuity", "span"):
     p.add_argument("--" + name)
+p.add_argument("--resume", action="store_true")
+p.add_argument("--figure", type=Path)
 a = p.parse_args()
 if not any((a.stl, a.case, a.mesh, a.log)):
     p.error("select at least one check")
 if a.monitor and not all((a.log, a.window, a.residual, a.continuity, a.span)):
     p.error("supply log, window and all limits")
 root = Path(__file__).resolve().parents[2]
-a.out.mkdir()
+if a.case and (
+    a.case.resolve() in a.out.resolve().parents or a.case.resolve() == a.out.resolve()
+):
+    p.error("keep outputs outside case")
+history = a.out / "history.jsonl"
+if a.resume:
+    if not history.is_file():
+        p.error("missing history")
+else:
+    a.out.mkdir()
+
+
+def digest(path):
+    h = hashlib.sha256()
+    if path.is_symlink():
+        p.error("symlink input")
+    for sub in sorted(path.rglob("*")) if path.is_dir() else [path]:
+        if sub.is_symlink():
+            p.error("symlink input")
+        h.update(str(sub.relative_to(path)).encode() + b"\0")
+        if sub.is_file():
+            part = hashlib.sha256()
+            with sub.open("rb") as src:
+                for buf in iter(lambda: src.read(1048576), b""):
+                    part.update(buf)
+            h.update(part.digest())
+    return h.hexdigest()
+
+
+def save(path, data):
+    with tempfile.NamedTemporaryFile("w", dir=a.out, delete=False) as f:
+        json.dump(data, f, indent=2)
+    Path(f.name).replace(path)
+
+
+settings = {
+    k: ({"path": str(v.resolve()), "hash": digest(v)} if isinstance(v, Path) else v)
+    for k, v in vars(a).items()
+    if k not in ("out", "resume")
+}
+previous = {}
+if a.resume:
+    for line in history.read_text().splitlines():
+        event = json.loads(line)
+        if "settings" in event:
+            previous = event["settings"]
+changes = (
+    {k: [previous.get(k), v] for k, v in settings.items() if previous.get(k) != v}
+    if a.resume
+    else {}
+)
+
+
+def event(data):
+    with history.open("a") as f:
+        f.write(json.dumps(data) + "\n")
+
+
+event(dict(settings=settings, changes=changes))
+cache = a.out / "cache"
+cache.mkdir(exist_ok=True)
+reused = []
+
 reports = []
 manifest = []
 
@@ -30,12 +95,53 @@ def run(skill, *args):
         script = script.with_name("inspect_cfd.py")
     if skill == "stl-geometry-inspector":
         script = script.with_name("inspect_stl.py")
+    name = skill + ("-" + str(args[0]) if skill == "openfoam-case-inspector" else "")
+    keyfile = cache / (name + ".json")
+    log_stage = name == "openfoam-case-inspector-log"
+    csvfile = a.out / "residuals.csv"
+    key = [
+        digest(script),
+        digest(Path(__file__)),
+        *[
+            settings[k]
+            for k in {
+                "stl-geometry-inspector": ["stl"],
+                "openfoam-case-inspector-cases": ["case"],
+                "openfoam-case-inspector-log": ["log"],
+                "mesh-quality-inspector": ["mesh"],
+                "cfd-convergence-analyzer": [
+                    "log",
+                    "monitor",
+                    "window",
+                    "residual",
+                    "continuity",
+                    "span",
+                ],
+            }.get(name, [])
+        ],
+    ]
+    if a.resume and keyfile.is_file() and skill != "cae-report-generator":
+        cached = json.loads(keyfile.read_text())
+        if key == cached["key"] and (
+            not log_stage or (csvfile.is_file() and digest(csvfile) == cached["csv"])
+        ):
+            reused.append(name)
+            event(dict(reused=name))
+            return cached["data"]
+    if log_stage:
+        tmp = cache / (uuid.uuid4().hex + ".csv")
+        args = (*args[:-1], tmp)
     cmd = [sys.executable, "-B", str(script), *map(str, args)]
     proc = subprocess.run(cmd, capture_output=True, text=True)
     if proc.returncode:
         (a.out / "failure.txt").write_text(proc.stderr)
         p.error("failed stage: " + skill)
-    return json.loads(proc.stdout)
+    data = json.loads(proc.stdout)
+    if log_stage:
+        tmp.replace(csvfile)
+    save(keyfile, dict(key=key, data=data, csv=digest(csvfile) if log_stage else None))
+    event(dict(completed=name))
+    return data
 
 
 def record(name, data, ok):
@@ -62,7 +168,7 @@ if a.log:
     with a.log.open(errors="replace") as f:
         failed = any(
             re.search(
-                r"FOAM FATAL|floating point exception|segmentation fault|\b(?:nan|inf)\b",
+                r"FOAM FATAL|floating point exception(?! trapping enabled)|segmentation fault|\b(?:nan|inf)\b",
                 line,
                 re.I,
             )
@@ -94,14 +200,23 @@ result = dict(
     stages=manifest,
     status="review" if any(x["status"] == "review" for x in manifest) else "no_flags",
 )
-(a.out / "manifest.json").write_text(json.dumps(result, indent=2))
+result.update(reused=reused, changes=changes)
+notes = []
+for key, pair in changes.items():
+    notes.extend(["--note", key + " " + json.dumps(pair, ensure_ascii=False)])
+tmp_report = cache / (uuid.uuid4().hex + ".md")
 run(
     "cae-report-generator",
-    a.out / "report.md",
+    tmp_report,
     *reports,
     "--title",
     "Open CAE inspection",
+    *notes,
+    *(["--figure", a.figure] if a.figure else []),
 )
+tmp_report.replace(a.out / "report.md")
+save(a.out / "manifest.json", result)
+event(dict(finished=result["status"]))
 print(json.dumps(result))
 if result["status"] == "review":
     raise SystemExit(1)

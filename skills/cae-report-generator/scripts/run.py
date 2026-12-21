@@ -1,4 +1,5 @@
 import argparse
+import base64
 import hashlib
 import html
 import json
@@ -13,6 +14,7 @@ p.add_argument("inputs", nargs="+", type=Path)
 p.add_argument("--title", default="CAE results")
 p.add_argument("--units", default="See individual inputs")
 p.add_argument("--note", action="append", default=[])
+p.add_argument("--figure", type=Path, action="append", default=[])
 a = p.parse_args()
 
 
@@ -60,6 +62,20 @@ lines += (
     + ["- " + clean(s) for s in a.note]
     + details
 )
+for img in a.figure:
+    data = img.read_bytes()
+    if not data.startswith(b"\x89PNG\r\n\x1a\n"):
+        p.error("expected PNG")
+    lines.extend(
+        [
+            "",
+            "## " + clean(img.name),
+            "",
+            "![Inspection figure](data:image/png;base64,"
+            + base64.b64encode(data).decode()
+            + ")",
+        ]
+    )
 with a.out.open("x", encoding="utf8") as f:
     f.write("\n".join(lines) + "\n")
 print(json.dumps(dict(inputs=len(a.inputs), report=str(a.out))))
