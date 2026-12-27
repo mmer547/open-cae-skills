@@ -50,7 +50,7 @@ Create the parent runs/ directory first. Each solver profile verifies its versio
 
 ## CalculiX 2.20 / 2.22
 
-固定版の `python3 benchmarks/solvers.py ccx runs/ccx` は2.20で弾性引張、8要素の弾塑性引張・除荷の連続計算、面接触の開閉、縦振動の時刻歴を照合します。再起動は[別試験](../VERIFICATION.md#calculix)です。
+固定版の `python3 benchmarks/solvers.py ccx runs/ccx` は2.20で弾性引張、8要素の弾塑性引張・除荷の連続計算、面接触の開閉、縦振動の時刻歴を照合します。再開・摩擦・大変形・固有振動・座屈は下記の[別試験](../VERIFICATION.md#calculix)です。PyVistaを導入した環境ではFRDからVTUへの変換と読み戻しも検証します。
 
 通常の単体テストはソルバーを起動しません。実計算の比較では `CAE_CCX` に実行ファイルを指定します。標準2.20の非接触弾塑性例で保存に必要な内部状態が抜ける現象は、切り分け用の環境変数を設定して検出を確認します。この設定では保存データを拒否できた場合に限り、その検査が合格します。
 

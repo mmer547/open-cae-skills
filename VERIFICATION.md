@@ -15,7 +15,7 @@
 | 8, 10–11 | snappyHexMesh dictionary, lid-driven cavity generation, plan and log diagnosis | 1912 and 2412 cavity tested. No snappyHexMesh execution |
 | 9 | ParaView 5.13.2 slice, contour and streamlines saved as VTP | PNG rendering not tested |
 | 12–14 | Wall distance, inlet k, seeded design repeatability, constrained Pareto front | Re-evaluate proposals with actual solvers |
-| 16 | [Multi-element tension, contact and transient dynamics](#calculix) | Plastic restart checked on 2.22, missing state rejected on 2.20 |
+| 16 | [CalculiX input checks, structural benchmarks and FRD export](#calculix) | Contact and transient restart on 2.20 and 2.22, plastic restart on 2.22 |
 | 17 | Four triangular elements, analytical heat flux and midpoint temperature | Elmer 26.2 midpoint checked |
 | 18 | Marker validation, two configurations, bounded step on synthetic derivatives | SU2 8.3.0 direct, adjoint, projection, deformation and trial tested |
 | 19–20 | Five inspection stages, CSV, manifest, report and review exit code | Read-only inspection chain. No solver scheduling |
@@ -100,6 +100,10 @@ elasticity. The ring mesh only exercises the SU2 input format.
 
 [実行手順](GUIDE.md#16-calculix-assistant)・[一括実行の入力](examples/calculix.json)・[引張と再開のテスト](tests/test_calculix.py)・[応答のテスト](tests/test_calculix_response.py)
 
+### 既存入力と異常終了の診断
+
+[読み取り専用の点検](skills/calculix-assistant/scripts/inspect_inp.py)では、主ファイルから参照するメッシュを別ファイルに分けた接触例で、第2ステップの上面集合を `TOP` から `TOPP` に変えた入力と、Windows版2.22の実行ログを使用しました。点検結果は主入力33行目の未定義集合と境界条件の読込エラーを示し、最後の成功位置は第1ステップの第10増分、累積荷重パラメータ1.0でした。[テスト](tests/test_calculix_inspect.py)では、入力の無変更、参照先の行番号、範囲外や循環する読み込みの拒否、再試行後の正常終了、未完了や特異行列の診断を確認します。点検だけでモデルの成立や結果の正しさは保証できません。
+
 ### 1要素と8要素の弾塑性引張
 
 100 × 10 × 10 mmの棒、E = 200,000 MPa、ν = 0.3、初期降伏応力250 MPa、線形等方硬化係数10,000 MPa。微小変形で30,000 Nまで引っ張ってから除荷しました。最大応力300 MPa、最大変位0.65 mm、残留変位0.50 mm、除荷後の相当塑性ひずみ（PEEQ）0.005が理論値です。
@@ -122,6 +126,12 @@ elasticity. The ring mesh only exercises the SU2 input format.
 
 [再開前検査](skills/calculix-assistant/scripts/restart_state.py)は、生成した非接触モデルの保存形式で、全積分点の有限性・PEEQ・塑性ひずみ成分を検査します。欠落や非対応形式は `--stop-after-load` 時に `review`、`restart_ready=false` とし、再開用の `checkpoint.json` を発行しません。旧版で作った保存データも再検査します。レコード長4バイト、リトルエンディアンの倍精度形式に限定しています。保存データの修復、異なる版・実行ファイル間の引き継ぎには対応しません。
 
+### 2.22での弾塑性再開時のFRD出力
+
+WSLの2.22で、同じ8要素の負荷保存ファイルを使い、除荷時の出力指定を4通り比較しました。FRDに結果を追加しない場合と変位のみ（`*NODE FILE`）では全10増分が完了しました。応力のみ（`*EL FILE`）と変位・応力の両方では、最初の増分でソルバーが異常終了しました。Windows版2.22ではこの異常を再現しませんでした。原因となるソルバー内部の処理は未特定です。
+
+このため、弾塑性引張のFRDは連続計算で変位・応力、負荷保存時は従来のメッシュのみ、再開時は変位のみとしました。再開時も `*EL PRINT` によるDATの応力とPEEQは全積分点で照合します。2.20での内部状態の欠落とは別の現象です。
+
 ### 接触と過渡応答
 
 Windows版2.22、WSLの2.20と2.22で以下の標準例を実行し、表示桁で同じ結果を得ました。
@@ -137,13 +147,33 @@ Windows版2.22、WSLの2.20と2.22で以下の標準例を実行し、表示桁�
 
 **接触**　10 mm角の2立方体に線形ペナルティ面接触を設定しました。各1要素、ν = 0、横変位拘束、E = 200,000 MPa。間隔0.022 mmの半分まで接近する初期化ステップを設け、合計0.05 mm押し込んで戻します。初期化中に接触させると最大反力だけが合っていても途中の反力が外れたため、全増分の照合を行います。剛性K = 100,000 MPa/mm、断面積A、高さh、隙間g、押込量dで反力は A max(0,d−g)/(2h/E+1/K)。全30増分のうち13増分で接触し、上下反力の和の最大絶対値は2×10⁻¹² N未満でした。反力・釣り合いには最大理論反力の10⁻⁵倍、移動量・4組の対向節点の隙間には最大押込量の10⁻⁵倍を使用します。
 
-**過渡応答**　長さ100 mm、幅10 mm、ν = 0、E = 200,000 MPa、密度8×10⁻⁹ t/mm³の固定自由棒に、先端で1,000 mm/sとなる1次モードの正弦分布初速を与えます。波速5×10⁶ mm/s、理論周期80 µs。16要素・時間刻み1 µsで、陰解法による先端4節点の変位と速度を理論正弦波・余弦波と全80時刻で比較しました。Windowsで要素数だけを4にした場合は最大変位誤差3.69%、時間分割だけを20にした場合は4.84%で、両方とも `review` になりました。標準例の合格は格子・時間刻みの独立性や実験との一致を保証しません。接触と過渡のネイティブ再開は対象外です。
+**過渡応答**　長さ100 mm、幅10 mm、ν = 0、E = 200,000 MPa、密度8×10⁻⁹ t/mm³の固定自由棒に、先端で1,000 mm/sとなる1次モードの正弦分布初速を与えます。波速5×10⁶ mm/s、理論周期80 µs。16要素・時間刻み1 µsで、陰解法による先端4節点の変位と速度を理論正弦波・余弦波と全80時刻で比較しました。Windowsで要素数だけを4にした場合は最大変位誤差3.69%、時間分割だけを20にした場合は4.84%で、両方とも `review` になりました。標準例の合格は格子・時間刻みの独立性や実験との一致を保証しません。
+
+**ステップ境界からの再開**　摩擦なし接触は最大押込みまでの20増分を保存し、除荷10増分を再開しました。過渡は40 µsで保存し、残り40 µsを計算しました。Windows版2.22、WSLの2.20・2.22で、各版の連続計算と再開計算の履歴CSVを全30増分・80増分で比較しました。時刻と数値列は相対許容値2×10⁻⁶または絶対許容値10⁻⁸以内、接触の開閉判定は一致しました。過渡では半周期の境界で増分番号が振り直されます。前半の材料条件、rout、dat、sta をそれぞれ変更すると、再開前に拒否されました。この試験で接触・過渡の保存データに対して行う検査は、前半結果とファイルの同一性の確認です。内部変数の直接検査は弾塑性引張に限定しています。
+
+### 摩擦・大変形・固有振動・座屈
+
+[標準入力](GUIDE.md#16-calculix-assistant)をWindows版2.22とWSLの2.20・2.22で実行し、各例の許容値を満たしました。次の値はWindows版2.22の出力です。
+
+| 試験 | 比較対象 | 理論値 | 計算結果 |
+| --- | --- | ---: | ---: |
+| 摩擦接触 | 滑り時の接線力 / 法線力 | 0.2 | 0.1999979 |
+| 有限伸長 | 20%伸長時の端面反力 | 5,280,000 N | 5,280,000 N |
+| 縦振動 | 1〜3次の固有振動数（Hz） | 12,500 / 37,500 / 62,500 | 12,505.02 / 37,635.68 / 63,129.24 |
+| 片持ち柱 | 弱軸・強軸の座屈荷重（N） | 1,973.921 / 2,842.446 | 1,975.020 / 2,843.717 |
+
+摩擦例は上側全節点に横移動0.01 mmを与え、上下の釣り合いと滑り限界を確認しました。有限伸長は8要素、ν=0、幾何学的非線形を有効にした検証用弾性モデルです。固有振動と座屈は16要素で理論値からの最大相対誤差がそれぞれ1.007%、0.056%でした。縦振動を8要素にすると2%の判定基準を超え `review` になります。線形座屈荷重は初期不整や座屈後の挙動を含みません。
+
+### FRDとPyVista
+
+Windows、Python 3.12、PyVista 0.49.3、VTK 9.7.3で、接触30、過渡80、摩擦30、有限伸長10、固有振動3、座屈3（基準状態を含む）の計156フレームをVTUに変換し、各例の最終フレームを読み戻しました。有限伸長の出力は36節点・8要素、節点2の軸変位20 mm、節点応力から計算した相当応力は約52,798 MPaでした。[変換テスト](tests/test_calculix_frd.py)は節点の順序変更、連番でないID、負数の固定幅データ、破損・未対応形式を含みます。
 
 [再現方法とLinuxのビルド条件](benchmarks/README.md#calculix-220--222)も参照してください。
 
 ## Technical references
 
 - [CalculiX 2.22 manual](https://www.dhondt.de/ccx_2.22.pdf) · *PLASTIC, *RESTART, *STEP
+- CalculiX keyword references · [*FRICTION](https://web.mit.edu/calculix_v2.7/CalculiX/ccx_2.7/doc/ccx/node207.html), [*BUCKLE](https://web.mit.edu/calculix_v2.7/CalculiX/ccx_2.7/doc/ccx/node167.html), [*RESTART](https://web.mit.edu/calculix_v2.7/CalculiX/ccx_2.7/doc/ccx/node235.html)
 
 - [NASA spatial grid convergence](https://www.grc.nasa.gov/www/wind/valid/tutorial/spatconv.html)
 - [OpenFOAM snappyHexMesh](https://doc.openfoam.com/2606/tools/pre-processing/mesh/generation/snappyhexmesh/)

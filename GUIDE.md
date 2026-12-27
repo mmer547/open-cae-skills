@@ -114,6 +114,16 @@ python skills/freecad-parametric-designer/scripts/run.py plate.step --xyz 80 40 
 
 ### 16. [calculix-assistant](skills/calculix-assistant/SKILL.md)
 
+**既存ファイルの点検**　次のコマンドは入力を変更せず、ソルバーも実行しません。入力のみなら `--log` と `--sta` を省けます。
+
+~~~sh
+python skills/calculix-assistant/scripts/inspect_inp.py model.inp --log solver.log --sta model.sta
+~~~
+
+出力JSONの `issues` をファイル名と行番号で追い、`solver.last_accepted` で最後に収束した増分を確認します。対応範囲で指摘なしは `screened`、警告や未対応項目は `review`、入力や計算のエラーは `invalid` です。単位、要素品質、拘束の妥当性は別に確認してください。
+
+**例題の作成**
+
 Python 3.9以上。引張は軸方向にC3D8要素を1〜100個並べます。寸法はmm、力はN、応力と弾性・硬化係数はMPaです。弾塑性例は初期降伏応力250 MPa、塑性ひずみに対する硬化係数10,000 MPaで、負荷後にゼロまで除荷します。
 
 ```sh
@@ -121,11 +131,26 @@ python skills/calculix-assistant/scripts/run.py tension --length 100 --width 10 
 python skills/calculix-assistant/scripts/run.py cycle --length 100 --width 10 --height 10 --force 30000 --young 200000 --poisson .3 --yield-stress 250 --hardening 10000 --elements 8
 python skills/calculix-assistant/scripts/response.py contact press --width 10 --height 10 --young 200000 --gap 0.022 --stroke 0.05 --penalty 100000
 python skills/calculix-assistant/scripts/response.py transient mode --length 100 --width 10 --young 200000 --density 8e-9 --velocity 1000 --elements 16 --samples 80
+python skills/calculix-assistant/scripts/response.py friction sliding --width 10 --height 10 --young 200000 --gap 0.022 --stroke 0.05 --penalty 100000 --mu 0.2 --stick 100000 --slide 0.01
+python skills/calculix-assistant/scripts/response.py stretch extension --length 100 --width 10 --young 200000 --strain 0.2 --elements 8
+python skills/calculix-assistant/scripts/response.py frequency axial --length 100 --width 10 --young 200000 --density 8e-9 --elements 16
+python skills/calculix-assistant/scripts/response.py buckling column --length 500 --width 10 --height 12 --young 200000 --elements 16
 ```
 
 既定は入力と理論値の生成です。計算するには新しい出力先で `--execute` を加えます。接触は隙間と押込量をmm、ペナルティ剛性をMPa/mmで指定し、再開口までの反力を照合します。過渡応答は密度をt/mm³、初速をmm/sで指定し、固定自由棒の縦振動を1周期計算します。Linuxでは[3例題の一括実行](EXECUTION.md)もできます。
 
-以下はWindows PowerShellでの再起動試験です。インストール先に合わせて実行ファイルを指定し、出力には新しいディレクトリ名を使います。
+摩擦係数と滑り時の反力比、一軸伸長の反力、棒の縦振動数3モード、片持ち柱の線形座屈荷重2方向をそれぞれ照合します。[モデルの仮定・引数と許容値](skills/calculix-assistant/SKILL.md)も確認してください。
+
+**接触と過渡の再開**　上の `contact` と `transient` では、連続計算に加え、出力先だけを変えた同条件で `--execute --stop-at-checkpoint` を指定します。接触では最大押込み、過渡では半周期（偶数分割）で停止します。`restart_ready` が真なら、さらに別の出力先で `--execute --restart-from 前半の出力先` を指定します。再開後の `history.csv` は前半を含みます。時刻を合わせて連続計算と比較してください。
+
+**PyVista連携**　PyVistaのあるPython環境で、計算済みの `extension/test.frd` から節点変位・応力を取り出す例です。長形式ASCIIの4節点四面体・8節点六面体に対応し、`--frame 10` を省くと全フレームを変換します。ParaViewは使用しません。
+
+~~~sh
+python skills/calculix-assistant/scripts/frd_to_pyvista.py extension/test.frd grids --frame 10
+python -c "import pyvista as pv; g=pv.read('grids/frame_00010.vtu'); print(g['von_Mises'].max())"
+~~~
+
+**弾塑性引張の再開**　以下はWindows PowerShellでの再起動試験です。インストール先に合わせて実行ファイルを指定し、出力には新しいディレクトリ名を使います。
 
 ```powershell
 $runner = 'skills/calculix-assistant/scripts/run.py'

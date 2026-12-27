@@ -6,7 +6,7 @@ OpenFOAMとOpenCourantは別タスクで進めます。この表をOSS間の着�
 
 | 順位 | OSS | 開発対象と確認方法 |
 | --- | --- | --- |
-| 1 | **CalculiX** | 構造・非線形・接触・塑性。[多要素引張、接触開閉、過渡応答](examples/calculix.json)を検証。再開はN29の進捗を参照。 |
+| 1 | **CalculiX** | [既存INP点検と構造解析](GUIDE.md#16-calculix-assistant)、再開、FRDのPyVista変換。検証範囲は下記と[検証記録](VERIFICATION.md#calculix)を参照。 |
 | 2 | **Elmer FEM** | 熱・構造・電磁場・連成。N29の過渡熱伝導から始め、温度履歴と再起動後の解を検証する。 |
 | 3 | **Gmsh** | 共通メッシュ生成。局所細分化と境界別の物理グループを追加し、変換後の要素と境界の対応を確認する。 |
 | 4 | **PyVista**（新規） | Windowsでの自動後処理の第一候補。別プロセスでオフスクリーン描画を繰り返し、異常終了時の復旧、断面・流線・変形図、定量評価、時系列動画、報告書出力を検証する。 |
@@ -36,5 +36,12 @@ OpenFOAMとOpenCourantは別タスクで進めます。この表をOSS間の着�
 - [x] [CalculiXの単一C3D8要素](VERIFICATION.md#calculix)で弾塑性の負荷・除荷、ステップ境界からの再開、破損データの拒否を検証した。Windows版2.22で再開後の履歴が連続計算と一致。
 - [x] [Linux版2.20の再開時の不一致](VERIFICATION.md#calculix)を内部状態の保存・読込条件に特定。状態欠落を再開前に拒否し、Linux版2.22で連続計算との一致を確認。
 - [x] 8要素の引張・除荷で64積分点を照合し、2ブロックの接触開閉・反力の釣り合い、16要素の棒の縦振動を検証した。
-- [ ] CalculiXの接触・過渡計算でステップ境界の保存と再開を検証する。現在の再開対象は非接触の弾塑性引張のみ。
+- [x] 摩擦なし接触の最大押込み時と縦振動の半周期で保存・再開し、連続計算と全増分を比較。Windows 2.22とLinux 2.20・2.22で確認。
 - [ ] Elmerの過渡熱伝導で再起動前後の温度履歴を照合し、多段非線形問題に広げる。
+
+### CalculiX の追加検証
+
+- [x] [既存INPの点検・異常診断](tests/test_calculix_inspect.py)で入力の参照先、ログのエラー、最後に成功した増分を照合。
+- [x] [摩擦接触と大変形](skills/calculix-assistant/scripts/nonlinear.py)で滑り時の接線力と有限伸長時の反力を検証。
+- [x] [固有振動と線形座屈](skills/calculix-assistant/scripts/spectrum.py)で縦振動の3モードと片持ち柱の座屈荷重2方向を照合。
+- [x] [FRDのPyVista連携](tests/test_calculix_frd.py)で節点・要素番号と節点値をVTUに変換し、Windowsで読み戻しを確認。描画・動画は上表のPyVistaで扱う。

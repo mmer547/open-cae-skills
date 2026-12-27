@@ -1,12 +1,12 @@
 ---
 name: calculix-assistant
-description: CalculiX（ccx）の既存INPの点検、計算異常の診断、多要素引張、弾塑性再起動、接触、縦振動の過渡応答を支援する。Use for CalculiX INP checks, solver diagnostics and structural benchmarks.
+description: CalculiX（ccx）の既存INP点検・異常診断、多要素引張、弾塑性・接触・過渡応答の再開、摩擦、大変形、固有値・座屈の検証とFRDのPyVista変換に使う。Use for CalculiX solver diagnostics, restart, structural benchmarks and FRD postprocessing.
 license: MIT
 ---
 
 # CalculiX Assistant
 
-Python 3.9以上。既存入力の点検と例題の生成・検証を分けて扱う。
+Python 3.9以上。このスキルのディレクトリから実行する。既存入力の点検と例題の生成・検証を分けて扱う。
 
 ## 既存INPの点検と異常診断
 
@@ -22,13 +22,17 @@ python scripts/inspect_inp.py model.inp --log solver.log --sta model.sta
 
 ## 入力と実行
 
-このスキルのディレクトリから実行する。出力先は毎回新規とする。単位は mm、N、MPa、s、t。以下は検証用の仮想材料で、実部品の物性には転用しない。
+出力先は毎回新規とする。単位は mm、N、MPa、s、t。以下は検証用の仮想材料で、実部品の物性には転用しない。
 
 ```sh
 python scripts/run.py elastic --length 100 --width 10 --height 5 --force 1000 --young 210000 --poisson .3
 python scripts/run.py cycle --length 100 --width 10 --height 10 --force 30000 --young 200000 --poisson .3 --yield-stress 250 --hardening 10000 --elements 8
 python scripts/response.py contact press --width 10 --height 10 --young 200000 --gap 0.022 --stroke 0.05 --penalty 100000
 python scripts/response.py transient mode --length 100 --width 10 --young 200000 --density 8e-9 --velocity 1000 --elements 16 --samples 80
+python scripts/response.py friction sliding --width 10 --height 10 --young 200000 --gap 0.022 --stroke 0.05 --penalty 100000 --mu 0.2 --stick 100000 --slide 0.01
+python scripts/response.py stretch extension --length 100 --width 10 --young 200000 --strain 0.2 --elements 8
+python scripts/response.py frequency axial --length 100 --width 10 --young 200000 --density 8e-9 --elements 16
+python scripts/response.py buckling column --length 500 --width 10 --height 12 --young 200000 --elements 16
 ```
 
 標準動作では `test.inp` と理論値を含む `result.json` を作る。計算を依頼された場合だけ `--execute` を加える。信頼できる実行ファイルがPATHにないときは `--ccx "実行ファイルのパス"` で指定する。
@@ -49,10 +53,51 @@ python scripts/response.py transient mode --length 100 --width 10 --young 200000
 
 全要素の各8積分点の内部状態を検査する。検証済みの保存形式はリトルエンディアン、4バイトのレコード長、倍精度、積分点あたり13変数。標準2.20ではこの非接触例で内部状態が保存されない。`restart_state` が不合格ならそのファイルは再利用せず、連続計算を使うか、検証済みの2.22で負荷から計算する。除荷後の変位・PEEQと連続計算の結果を比較する。
 
+弾塑性引張のFRDは、連続計算では変位・応力、保存用の負荷計算ではメッシュのみ、再開後は変位のみを出力する。Linux版2.22の検証環境では除荷再開時に *EL FILE を追加すると異常終了した。再開後の応力・PEEQは `test.dat` を使う。
+
 ## 接触と過渡応答
 
 - `contact` は正方形断面の2ブロック（各1要素、高さh、ν=0）の面同士を接触させる。初期間隔の半分まで接近して初期化し、最大押込量まで進めて戻す。押込量d、初期間隔g、ペナルティ剛性K [MPa/mm] に対する圧力は max(0,d−g)/(2h/E+1/K)。負の隙間はペナルティ法の食い込み。反力の釣り合い、最大反力、再開口を確認する。
 - `transient` は正方形断面の固定自由棒（ν=0、減衰なし）。密度は **t/mm³**、先端の初速は mm/s。軸方向に正弦分布の初速を与え、陰解法で1周期を20〜400分割する。理論周期は 4L/√(E/ρ)。先端変位と速度の誤差を各理論振幅で割り、全時刻・全先端節点で各1%以内を要求する。粗い分割で不合格なら時間刻みと要素数を別々に変えて比較する。
+
+### 接触と過渡応答の再開
+
+上記の `contact` または `transient` の例を同じ実行ファイル・条件で3回実行する。各回の出力先を変える。
+
+1. `--execute` で連続計算する。
+2. `--execute --stop-at-checkpoint` で最大押込み時（ステップ2）または半周期（ステップ1、偶数分割のみ）まで計算し、`restart_ready` を確認する。
+3. `--execute --restart-from 前半の出力先` で信頼できる保存元から再開する。入力・ソルバー・rout・sta・dat のハッシュを確認し、新しいディレクトリで後半を解く。履歴CSVは前半を再読して全区間を収録する。生の解析結果は前半と後半で別ファイルになる。
+
+時刻列で連続計算と突き合わせ、接触は反力と隙間、過渡は先端変位と速度を全増分で確認する。過渡の再開時はステップ番号と増分番号が変わる。任意増分・任意INP・摩擦ありの再開は対象外。
+
+## 摩擦と大変形
+
+- `friction` は接触圧をかけた後、上ブロックの全節点を横移動させる。摩擦係数μ、固着剛性k（MPa/mm）、移動量x（mm）、面積A、圧力pで接線力は A min(kx,μp)。移動量は滑り開始量μp/kを超え、幅の0.2%以内とする。法線力・接線力の誤差は各基準最大値の0.5%以内、最後の接線力と法線力の比はμの0.5%以内を確認する。
+- `stretch` は NLGEOM を有効にした一軸伸長。ν=0、St. Venant–Kirchhoff 材、工学ひずみ1〜50%。伸長比λ、初期断面積Aで端面反力は AEλ(λ²−1)/2。各増分で荷重と伸びを照合する。
+
+## 固有振動と線形座屈
+
+- `frequency` は横変位を拘束した固定自由棒の縦振動。最初の3モードを (2n−1)√(E/ρ)/(4L) と照合する。出力の Hz と rad/s を区別する。
+- `buckling` は C3D8I の片持ち柱。1 Nの圧縮を4節点に等分し、2方向の一次座屈荷重を π²EI/(4L²) と照合する。長さは高さの30倍以上、高さは幅の1.05〜2倍。座屈係数から求めた理想柱の分岐荷重であり、実物の許容荷重には使えない。
+- どちらも8〜100要素。全モードで理論値との相対誤差2%以内を確認し、粗い場合は要素数を増やして比較する。
+
+## FRDをPyVistaで読む
+
+変換に限りPyVistaを導入したPython環境を使う。ParaViewやGUIは不要。次は上記の `stretch` を実行した後の例。
+
+~~~sh
+python scripts/frd_to_pyvista.py extension/test.frd grids --frame 10
+~~~
+
+~~~python
+import pyvista as pv
+grid = pv.read("grids/frame_00010.vtu")
+print(grid["node_id"][grid["DISP"][:, 0].argmax()], grid["von_Mises"].max())
+~~~
+
+フレームは1始まり。省略時は全件を書き出す。`frames.json` の value は静解析では荷重パラメータ、過渡では時刻、固有振動では周波数、座屈では荷重係数。座屈の先頭には係数ゼロの基準状態が入る場合がある。モード形状の振幅は実変位を示さない。
+
+長形式ASCIIの4節点四面体と8節点六面体、全節点の DISP・VELO・FORC・STRESS・ERROR・PE・NDTEMP に限定。元の節点・要素番号を保持する。von_Mises は節点応力から計算する。積分点の検証には dat を使う。メッシュしかない場合は元ファイルを保持し、別の入力で *NODE FILE や *EL FILE を指定する。
 
 ## 判定
 
