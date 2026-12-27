@@ -60,6 +60,18 @@ def inspect(path, stage):
                 result[field] = max(result.get(field, 0), int(count[1]))
             if stage != "engine":
                 continue
+            processes = re.fullmatch(
+                r"NUMBER OF (SPMD DOMAINS|HMPP PROCESSES)\s+(\d+)", line
+            )
+            if processes:
+                key = "domains" if processes[1] == "SPMD DOMAINS" else "processes"
+                result[key] = int(processes[2])
+            deleted = re.fullmatch(r"DELETE SOLID ELEMENT NUMBER\s+(\d+)", line)
+            if deleted:
+                result["deleted_solids"] = result.get("deleted_solids", 0) + 1
+                result.setdefault("first_deleted_solid", int(deleted[1]))
+                result.setdefault("deletion_line", lineno)
+                continue
             if line.startswith("FINAL TIME "):
                 try:
                     result["target_time"] = number(line.split()[-1])

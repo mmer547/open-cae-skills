@@ -179,3 +179,19 @@ python skills/cae-report-generator/scripts/run.py runs/bar-100/report.md runs/ba
 ```
 
 入力は m、Pa、kg/m³、m/s です。実計算の時刻歴は `barT01.csv`、理論値・計算値・相対誤差は `result.json` に出力します。`--tolerance 0.02` は各項目の許容値を2%とする例です。超過した項目は `exceeded` に記録します。[分割数による差と適用範囲](VERIFICATION.md#opencourant)も参照してください。
+
+#### 接触、落下、塑性、破壊と MPI
+
+次の各行は独立した実計算です。`OPENCOURANT_PATH` を展開先に設定するか、各行に `--root` を追加してください。入力だけを確認するときは `--execute` を外します。
+
+```sh
+python skills/opencourant-assistant/scripts/run.py runs/wall --case contact --speed 1 --execute
+python skills/opencourant-assistant/scripts/run.py runs/fall --case drop --height 0.01 --execute
+python skills/opencourant-assistant/scripts/run.py runs/tension --case plastic --strain .02 --execute
+python skills/opencourant-assistant/scripts/run.py runs/rupture --case failure --strain .02 --failure-strain .01 --execute
+python skills/opencourant-assistant/scripts/run.py runs/fall-mpi --case drop --height 0.01 --ranks 2 --execute
+```
+
+初速を与える `contact` と、静止状態から重力を加える `drop` を使い分けます。落下の例では `runs/fall/dropT01.csv` に時刻歴が残ります。最後の行は同じ高さで MPI 2ランクを使います。直列と並列の `result.json` で、領域数とプロセス数、サイクル数、接触時刻、衝突直前速度、壁の力積を比較できます。
+
+`plastic` は単軸引張です。`failure` には破壊則を適用しない対照試験片が含まれます。`--strain` は公称ひずみ、`--failure-strain` は限界相当塑性ひずみです。既定値は動作確認用です。[各モデルの入力範囲・比較式・MPI 環境](skills/opencourant-assistant/references/benchmarks.md)を参照してください。

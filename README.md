@@ -4,14 +4,15 @@
 
 オープンソースCAEの作業を支援する、個別に導入できるAIエージェント用スキル集です。
 
-## OpenCourant で弾性波を検証する
+## OpenCourant で衝撃と材料応答を検証する
 
 [第22弾の使い方](GUIDE.md#22-opencourant-assistant) · [スキル定義](skills/opencourant-assistant/SKILL.md) · [Windows・Linux での検証結果](VERIFICATION.md#opencourant)
 
-固定端に向かって動く弾性棒を例に、陽解法で求めた波の到達時刻・変位・エネルギーを理論値と比較します。次の2コマンドは Python 3.9 以上の標準ライブラリだけで、入力生成と模擬ログの点検を試せます。
+弾性棒の縦波、剛体壁との接触、重力落下衝撃、弾塑性引張、延性破壊の5例を扱います。棒の3例では単一ホストの MPI にも対応します。次のコマンドは Python 3.9 以上の標準ライブラリだけで、入力生成と模擬ログの点検を試せます。
 
 ```sh
 python skills/opencourant-assistant/scripts/run.py runs/bar-input
+python skills/opencourant-assistant/scripts/run.py runs/drop-input --case drop --height 0.01
 python skills/opencourant-assistant/scripts/inspect_out.py engine examples/opencourant.out
 ```
 
@@ -62,7 +63,7 @@ The extended suite includes reproducible solver checks for OpenFOAM 1912 and 241
 | 19 | [cae-report-generator](skills/cae-report-generator/SKILL.md) | 解析結果のJSONを出典と単位付きの技術報告書にまとめる | Generate a traceable Markdown report from one or more JSON outputs. |
 | 20 | [open-cae-orchestrator](skills/open-cae-orchestrator/SKILL.md) | STL・OpenFOAMケース・格子・収束性の点検を連携し報告書を作成 | Coordinate inspection stages, record a manifest and build a Markdown report from local results. |
 | 21 | [cae-execution-manager](skills/cae-execution-manager/SKILL.md) | 格子生成、並列計算、監視、再開、報告 | Plan, run and review supported CAE batches. |
-| 22 | [opencourant-assistant](skills/opencourant-assistant/SKILL.md) | 陽解法による弾性棒の衝撃解析と Starter・Engine 出力点検 | Generate and optionally solve an elastic bar benchmark, check wave arrival and energy, and inspect OpenCourant listings. |
+| 22 | [opencourant-assistant](skills/opencourant-assistant/SKILL.md) | 弾性波・剛体壁接触・落下衝撃・塑性・破壊の検証、MPI 並列実行とログ点検 | Verify explicit rod impact and coupon benchmarks, run local MPI and inspect OpenCourant listings. |
 
 ## まず試す / Quick start
 

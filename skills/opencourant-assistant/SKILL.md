@@ -1,12 +1,24 @@
 ---
 name: opencourant-assistant
-description: OpenCourant（旧 OpenRadioss 系）の弾性棒の衝撃解析例を生成・実行し、縦波の到達時刻とエネルギーを検証する。既存の Starter・Engine 出力も点検する。 Generate and verify an OpenCourant elastic bar benchmark or inspect Radioss-format Starter and Engine listings.
+description: OpenCourant（OpenRadioss 系）で弾性波、剛体壁接触、重力落下衝撃、弾塑性引張、延性破壊の例題を生成・検証する。棒のローカル MPI 並列計算と Starter・Engine 出力点検にも使う。 Generate and verify OpenCourant impact and material benchmarks or inspect Radioss listings.
 license: MIT
 ---
 
 # OpenCourant Assistant
 
 Python 3.9+ の標準ライブラリを使う。以下はこのスキルのディレクトリからの例。ユーザーの作業ディレクトリから呼ぶ場合はスクリプトへの絶対パスを使う。結果は依頼言語で説明する。
+
+## 解析の選択
+
+| 目的 | `--case` | 主な照合対象 |
+| --- | --- | --- |
+| 固定端からの縦波 | `bar`（既定） | 到達、変位、エネルギー |
+| 初速を与えた棒と剛体平面の接触 | `contact` | 初接触、力積、反発 |
+| 静止状態からの重力落下 | `drop` | 落下時間、衝突直前の速度・運動エネルギー、運動量収支 |
+| 単軸引張と線形等方硬化 | `plastic` | 真応力、相当塑性ひずみ、仕事収支 |
+| 引張による延性破壊 | `failure` | 損傷開始、要素削除、対照試験片の応答 |
+
+接触・落下・塑性・破壊の条件、MPI の実行と比較には [各モデルの設定と判定方法](references/benchmarks.md) を読む。各モードは独立した小規模試験。落下と破壊を同時に扱う製品モデル、任意形状、き裂進展の評価には使わない。
 
 ## 既存の解析を調べる
 
@@ -19,6 +31,7 @@ python scripts/inspect_out.py engine model_0001.out
 
 - Starter は正常終了とエラー・警告の集計、Engine は正常終了とサイクル表、総サイクル数を確認する。終了コード 1 の `review` は `issues` と該当行を調べる。エラーが出たら最初の原因を確認する。
 - Engine の時刻・刻みはモデルの時間単位。単位を入力から確認する。`max_abs_energy_error_percent` は印字された ERROR 列の絶対値の最大値。出力間隔が粗い場合は途中の変動を見落としうる。目標時刻との自動照合は最終時刻と印字間隔 1 が読める場合だけ行う。
+- `deleted_solids` はソリッド要素の削除通知数。`first_deleted_solid` と `deletion_line` で最初の対象を確認する。意図した破壊かは材料と破壊則から判断する。
 - `completed` はログ上の終了を示す。物理的な妥当性には、例えば接触、アワーグラス、質量増加や外力仕事の別途確認が必要。複数ランの連結ログや異なる表形式には未対応。
 
 ## 弾性棒の例題を作る
@@ -39,7 +52,9 @@ python scripts/run.py bar-input --length 1 --side .01 --young 2e11 --density 800
 python scripts/run.py bar-run --execute --root "/path/to/OpenCourant" --tolerance 0.02
 ```
 
-新規に生成した例題を倍精度・1領域・1スレッドで Starter → Engine → th_to_csv の順に処理する。各段階の上限は120秒。`failed` なら `stage`、各段階の .log と .out を確認する。失敗した段階以降の結果を推定しない。
+新規に生成した例題を倍精度、既定1領域、各1スレッドで Starter → Engine → th_to_csv の順に処理する。各段階の上限は120秒。`failed` なら `stage`、各段階の .log と .out を確認する。失敗した段階以降の結果を推定しない。各ケースのファイル名は `bar` の部分をケース名に置き換える。
+
+### bar の比較
 
 - 波速 c = √(E/ρ)、到達時刻 T = L/c。自由端の速度 VX が最初に負から正に変わる時刻を線形補間し、T と比較する。T/2 での変位 DX は −vT/2 と比較する。
 - 初期運動エネルギーは ρAL(1−1/(2N))v²/2。固定端の半要素分の集中質量は動かない。エネルギー変動は全出力時刻での |(内部＋運動エネルギー)/初期運動エネルギー−1| の最大値。

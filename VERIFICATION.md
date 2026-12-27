@@ -20,7 +20,7 @@
 | 18 | Marker validation, two configurations, bounded step on synthetic derivatives | SU2 8.3.0 direct, adjoint, projection, deformation and trial tested |
 | 19–20 | Five inspection stages, CSV, manifest, report and review exit code | Read-only inspection chain. No solver scheduling |
 | 21 | [Execution and regression records](EXECUTION.md) | Serial/MPI restart, Co retry, snappyHexMesh, thermal, structural and adjoint examples |
-| 22 | [OpenCourant](#opencourant) elastic wave arrival, tip displacement, initial energy and energy drift | Fixed-free elastic bar, double precision, single domain |
+| 22 | [OpenCourant](#opencourant) wave propagation, contact, drop, plasticity, failure and MPI | Elastic rods and single-brick coupons, local MPI on rods only |
 
 ## OpenCourant
 
@@ -37,13 +37,45 @@
 
 100要素で時刻100 µs の自由端変位は −0.100 mm、初期運動エネルギーは 0.398 J で、両方とも出力精度内で理論値に一致しました。固定端の集中質量は半要素分で初速0です。最大変動は内部・運動エネルギーの合計を初期運動エネルギーで正規化した値の1からの最大偏差です。Engine の丸められた ERROR 列とは別に CSV から計算します。
 
-この試験は小ひずみの線形弾性棒に限定されます。許容値は例題用です。要素数を増やしてもエネルギー変動は単調には減少しません。接触、塑性、破壊、MPI は検証していません。
+この試験は小ひずみの線形弾性棒に限定されます。許容値は例題用です。要素数を増やしてもエネルギー変動は単調には減少しません。
 
-テストはリポジトリ直下で実行します。`OPENCOURANT_TEST_ROOT` に上記の展開先を設定すると実計算も含みます。未設定時はソルバーを起動せず、合成データで異常終了、早期停止、時刻歴の欠損、許容値超過などを確認します。
+### 追加例題の検証
+
+接触と自由落下は力積と運動量収支、塑性と破壊は単軸近似と対照試験片、MPI は同一入力の直列結果を照合先としました。以下は [既定条件](skills/opencourant-assistant/references/benchmarks.md) での Windows 版の実計算です。相対誤差は丸める前の値から求めています。
+
+| 例題 | 照合量 | 基準 | 計算結果 | 相対誤差 |
+| --- | --- | ---: | ---: | ---: |
+| 接触 | 接触開始 | 1.000 ms | 0.993187 ms | 0.681% |
+| 接触 | 壁の力積の大きさ | 0.200 N·s | 0.197914 N·s | 1.043% |
+| 高さ10 mmからの落下 | 初接触 | 45.1601 ms | 45.1558 ms | 0.010% |
+| 同上 | 衝突直前速度 | 0.442869 m/s | 0.442701 m/s | 0.038% |
+| 同上 | 衝突直前運動エネルギー | 9.80665 mJ | 9.80106 mJ | 0.057% |
+| 弾塑性引張 | 最終軸応力 | 268.460 MPa | 268.436 MPa | 0.009% |
+| 同上 | 最終相当塑性ひずみ | 0.0184603 | 0.0184377 | 0.122% |
+| 延性破壊 | 非活性化開始時刻 | 561.057 µs | 562.507 µs | 0.258% |
+| 同上 | 開始時の相当塑性ひずみ | 0.010000 | 0.010029 | 0.287% |
+
+接触と落下では先端が反発し、記録された先端節点の最大貫入量は0 m でした。落下では壁の力積 0.0895964 N·s と重力を含めた運動量収支が相対差 3×10⁻⁸ 以内で一致しました。接触面に横拘束を重ねず、Starter の警告が0件であることも確認しました。
+
+引張では公称ひずみ2%まで載荷しました。塑性例の塑性仕事は4.782 J。破壊例では Engine が要素1のみの削除を記録し、最終 OFF と軸応力はともに0でした。要素2の対照片は有効なまま、塑性例と同じ最終軸応力に達しました。両例とも入力仕事が小さい最初の増分で Engine の ERROR は8.0%です。全履歴のエネルギー収支の最大絶対差を最終外力仕事で割ると、塑性例は0.003%、破壊例は0.089%でした。
+
+要素1の OFF が最初に低下した標本は 562.507 µs（OFF = 0.8）、0になった標本は 578.449 µs、軸応力も0になった標本は 579.898 µs です。ソリッドでは [LAW2 の限界塑性ひずみだけでは要素を削除しない](https://help.altair.com/hwsolvers/rad/topics/solvers/rad/faq_rad_material_failure_r.htm)ため、[独立した破壊則 /FAIL/JOHNSON](https://2022.help.altair.com/2022/hwsolvers/rad/topics/solvers/rad/fail_johnson_starter_r.htm) の固体要素削除を有効にしました。
+
+追加で、完全塑性（硬化係数0）、限界塑性ひずみ0.012、初速0.5 m/s・200分割の接触、高さ100 mmの落下でも各例題の照合を実施しました。検証範囲は摩擦なしの平面、独立した材料試験と単一ホストです。製品の破損予測、複数物体間の一般接触、き裂経路、並列性能を評価する試験ではありません。
+
+### MPI と再現手順
+
+棒の3例は1領域の SMP と2ランクの MPI を比較します。Starter の全分割ファイル、Engine の領域数とプロセス数、両実行の正常終了とサイクル数の一致を確認し、`observed` の各値を相対許容差 10⁻⁵、絶対許容差 10⁻¹² で照合します。各プロセスは1スレッドです。
+
+Windows の同梱 Intel MPI と WSL の OpenMPI 4.1.4 で、3例とも直列との比較に合格しました。Windows の落下例では4ランクでも直列・2ランクと同じ5579サイクルで正常終了し、すべての `observed` 値が出力精度内で一致しました。[公式の実行手順](https://github.com/OpenCourant/OpenCourant/blob/main/INSTALL.md)も参照してください。
+
+テストはリポジトリ直下で実行します。`OPENCOURANT_TEST_ROOT` に上記の展開先を設定すると実計算も含みます。さらに `OPENCOURANT_TEST_MPI=1` を設定すると直列・MPI 比較も有効になります。未設定時はソルバーを起動せず、合成データで異常終了、時刻歴の欠損、未反発、削除要素の取り違え、分割の欠落、ランク数の不一致などを確認します。
 
 ```sh
 python -B -m unittest discover -s tests -p test_opencourant.py -v
 ```
+
+上の実計算・MPI を両方有効にして Windows と WSL で各20件が合格しました。WSL のリポジトリ全体では66件中51件が合格し、外部ツール・追加ライブラリを使う15件はスキップしました。
 
 ## Reproduction
 

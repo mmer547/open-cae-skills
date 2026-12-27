@@ -1,4 +1,4 @@
-"""Generate the OpenCourant elastic wave benchmark and optionally solve it."""
+"""Generate and optionally solve OpenCourant benchmarks in SI units."""
 
 import argparse
 import csv
@@ -6,15 +6,58 @@ import json
 import math
 import os
 import platform
+import shutil
 import subprocess
 import sys
 from pathlib import Path
 
-from bar import decks, measure, reference
+import bar
+import coupon
+import impact
 from inspect_out import inspect, reached
 
+ROD = {"length": 1.0, "side": 0.01, "cells": 100}
+IMPACT = {**ROD, "young": 1e9, "density": 1000.0}
+TENSION = {
+    "side": 0.01,
+    "young": 2e11,
+    "density": 7800.0,
+    "poisson": 0.3,
+    "yield_stress": 250e6,
+    "hardening": 1e9,
+    "strain": 0.02,
+}
+DEFAULTS = {
+    "bar": {**ROD, "young": 2e11, "density": 8000.0, "speed": 1.0},
+    "contact": {**IMPACT, "speed": 1.0},
+    "drop": {**IMPACT, "height": 0.01, "gravity": 9.80665},
+    "plastic": TENSION,
+    "failure": {**TENSION, "failure_strain": 0.01},
+}
 
-def installation(root):
+
+def prepare(case, options, ranks):
+    inputs = DEFAULTS[case].copy()
+    for key, value in options.items():
+        if key not in inputs:
+            raise ValueError(f"--{key.replace('_', '-')} does not apply to {case}")
+        if not math.isfinite(value) or value < 0 or (value == 0 and key != "hardening"):
+            raise ValueError(f"invalid {key}")
+        inputs[key] = value
+    if ranks < 1 or ranks > inputs.get("cells", 1):
+        raise ValueError("use one rank for tension or 1 to cells ranks for a rod")
+    if case == "bar":
+        ref = bar.reference(**inputs)
+        starter, engine = bar.decks(**inputs, arrival=ref["arrival_s"])
+    else:
+        model = impact if case in ("contact", "drop") else coupon
+        ref, starter, engine = model.prepare(case, inputs)
+    if not all(math.isfinite(x) and x != 0 for x in ref.values()):
+        raise ValueError("reference outside numeric range")
+    return inputs, ref, starter, engine
+
+
+def installation(root, ranks=1):
     if not root:
         raise ValueError("provide --root or OPENCOURANT_PATH for --execute")
     root = Path(root).resolve()
@@ -29,6 +72,14 @@ def installation(root):
         name: root / "exec" / f"{name}_{suffix}"
         for name in ("starter", "engine", "th_to_csv")
     }
+    if ranks > 1:
+        if os.name == "nt":
+            tools["mpi"] = root / "extlib/intelOneAPI_runtime/win64/mpiexec.exe"
+            tools["engine"] = root / "exec/engine_win64_impi.exe"
+        else:
+            launcher = shutil.which("mpiexec") or "/opt/openmpi/bin/mpiexec"
+            tools["mpi"] = Path(launcher).absolute()
+            tools["engine"] = root / "exec" / f"engine_{suffix}_ompi"
     for path in tools.values():
         if not path.is_file() or not os.access(path, os.X_OK):
             raise ValueError(f"missing or non-executable program: {path}")
@@ -57,11 +108,20 @@ def installation(root):
 
 
 def solve(out, result, tools, env):
+    case = result.get("case", "bar")
+    ranks = result.get("ranks", 1)
+
     def invoke(stage, *args):
         result["stage"] = stage
+        command = [tools[stage], *args]
+        if stage == "engine" and ranks > 1:
+            local = (
+                ["-localonly"] if os.name == "nt" else ["--host", f"localhost:{ranks}"]
+            )
+            command = [tools["mpi"], *local, "-np", str(ranks), *command]
         with (out / f"{stage}.log").open("xb") as log:
             subprocess.run(
-                [tools[stage], *args],
+                command,
                 cwd=out,
                 env=env,
                 stdin=subprocess.DEVNULL,
@@ -71,26 +131,43 @@ def solve(out, result, tools, env):
                 timeout=120,
             )
 
-    invoke("starter", "-i", "bar_0000.rad", "-np", "1")
-    result["starter"] = inspect(out / "bar_0000.out", "starter")
-    if result["starter"]["issues"] or not (out / "bar_0000_0001.rst").stat().st_size:
-        raise ValueError("check Starter listing and restart file")
-    invoke("engine", "-i", "bar_0001.rad")
-    engine = result["engine"] = inspect(out / "bar_0001.out", "engine")
+    invoke("starter", "-i", f"{case}_0000.rad", "-np", str(ranks))
+    result["starter"] = inspect(out / f"{case}_0000.out", "starter")
+    if result["starter"]["issues"]:
+        raise ValueError("check Starter listing")
+    for rank in range(1, ranks + 1):
+        if not (out / f"{case}_0000_{rank:04d}.rst").stat().st_size:
+            raise ValueError(f"empty restart for domain {rank}")
+    invoke("engine", "-i", f"{case}_0001.rad")
+    engine = result["engine"] = inspect(out / f"{case}_0001.out", "engine")
     ref = result["reference"]
     if engine["issues"]:
         raise ValueError("check Engine listing")
+    if ranks > 1 and (
+        engine.get("domains") != ranks or engine.get("processes") != ranks
+    ):
+        raise ValueError(
+            "Engine domain/process counts do not confirm requested MPI ranks"
+        )
+    if case != "failure" and engine.get("deleted_solids"):
+        raise ValueError("unexpected element deletion")
     if engine["cycles"] != engine["last_cycle"] + 1 or not reached(
         engine, ref["end_s"]
     ):
         raise ValueError("Engine did not reach the requested end time")
-    if not (out / "barT01").stat().st_size:
+    if not (out / f"{case}T01").stat().st_size:
         raise ValueError("empty time history")
-    invoke("th_to_csv", "barT01")
+    invoke("th_to_csv", f"{case}T01")
     result["stage"] = "comparison"
-    observed, errors = measure(
-        out / "barT01.csv", ref, result["inputs_si"]["cells"], engine["last_step"]
-    )
+    path = out / f"{case}T01.csv"
+    inputs = result["inputs_si"]
+    if case == "bar":
+        observed, errors = bar.measure(path, ref, inputs["cells"], engine["last_step"])
+    else:
+        model = impact if case in ("contact", "drop") else coupon
+        observed, errors = model.measure(path, ref, inputs, engine)
+    if not all(math.isfinite(x) for x in errors.values()):
+        raise ValueError("non-finite comparison")
     result.update(observed=observed, relative_errors=errors)
     result["exceeded"] = [k for k, v in errors.items() if v > result["tolerance"]]
     result["status"] = "review" if result["exceeded"] else "within_limits"
@@ -99,16 +176,31 @@ def solve(out, result, tools, env):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("out", type=Path, help="new output directory")
-    parser.add_argument("--length", type=float, default=1.0, help="bar length [m]")
-    parser.add_argument("--side", type=float, default=0.01, help="square side [m]")
+    parser.add_argument("--case", choices=DEFAULTS, default="bar")
     parser.add_argument(
-        "--young", type=float, default=2e11, help="Young's modulus [Pa]"
+        "--ranks", type=int, default=1, help="local MPI ranks for rods (1 = SMP)"
     )
-    parser.add_argument("--density", type=float, default=8000, help="density [kg/m^3]")
-    parser.add_argument(
-        "--speed", type=float, default=1, help="initial speed toward x=0 [m/s]"
-    )
-    parser.add_argument("--cells", type=int, default=100, help="axial bricks (20-2000)")
+    params = {
+        "length": "rod length [m]",
+        "side": "square or cube side [m]",
+        "young": "Young's modulus [Pa]",
+        "density": "density [kg/m^3]",
+        "speed": "bar/contact approach speed [m/s]",
+        "cells": "axial brick count",
+        "height": "drop height [m]",
+        "gravity": "drop acceleration [m/s^2]",
+        "yield_stress": "initial yield stress [Pa]",
+        "hardening": "isotropic hardening [Pa]",
+        "strain": "imposed engineering strain",
+        "failure_strain": "failure plastic strain",
+    }
+    for key, help_text in params.items():
+        parser.add_argument(
+            "--" + key.replace("_", "-"),
+            type=int if key == "cells" else float,
+            help=help_text,
+            default=argparse.SUPPRESS,
+        )
     parser.add_argument(
         "--tolerance", type=float, default=0.02, help="relative limit (default 0.02)"
     )
@@ -121,24 +213,22 @@ def main():
         help="trusted package directory containing exec/ and hm_cfg_files/",
     )
     args = parser.parse_args()
-    inputs = {
-        k: vars(args)[k]
-        for k in ("length", "side", "young", "density", "speed", "cells")
-    }
+    options = {key: value for key, value in vars(args).items() if key in params}
     try:
         if not math.isfinite(args.tolerance) or args.tolerance < 0:
             raise ValueError("tolerance must be finite and non-negative")
-        ref = reference(**inputs)
-        starter, engine = decks(**inputs, arrival=ref["arrival_s"])
+        inputs, ref, starter, engine = prepare(args.case, options, args.ranks)
         if args.execute:
-            tools, env = installation(args.root)
+            tools, env = installation(args.root, args.ranks)
         args.out.mkdir(parents=True, exist_ok=False)
-        (args.out / "bar_0000.rad").write_text(starter, encoding="ascii")
-        (args.out / "bar_0001.rad").write_text(engine, encoding="ascii")
+        (args.out / f"{args.case}_0000.rad").write_text(starter, encoding="ascii")
+        (args.out / f"{args.case}_0001.rad").write_text(engine, encoding="ascii")
     except (OSError, ValueError, ArithmeticError) as error:
         parser.error(str(error))
     result = {
         "status": "generated",
+        "case": args.case,
+        "ranks": args.ranks,
         "inputs_si": inputs,
         "reference": ref,
         "tolerance": args.tolerance,

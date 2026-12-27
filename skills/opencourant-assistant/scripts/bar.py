@@ -44,9 +44,26 @@ def reals(*values):
     return "".join(f"{x:20.11E}" for x in values)
 
 
-def decks(length, side, young, density, speed, cells, arrival):
+def header(name):
+    units = f"{'kg':>20}{'m':>20}{'s':>20}"
+    return f"#RADIOSS STARTER\n/BEGIN\n{name}\n{ints(2023, 0)}\n{units}\n{units}\n"
+
+
+def solid():
+    return f"""/PROP/SOLID/1
+Hexahedra
+{ints(24, 0, 0, 0, 0, 0, 0, 0)}{reals(0)}
+{reals(0, 0, 0, 0, 0)}
+{reals(0, 0, 0, 0, 0)}
+"""
+
+
+def engine_deck(name, end, interval):
+    return f"/RUN/{name}/1\n{reals(end)}\n/PRINT/1\n/TFILE\n{reals(interval)}\n"
+
+
+def elastic_bar(name, length, side, young, density, cells):
     """Write fixed-width fields. Each cross section is ordered around +x."""
-    last = 4 * (cells + 1)
     nodes = []
     bricks = []
     corners = ((0, 0), (side, 0), (side, side), (0, side))
@@ -56,32 +73,29 @@ def decks(length, side, young, density, speed, cells, arrival):
             nodes.append(ints(first + j) + reals(length * (i / cells), y, z))
         if i < cells:
             bricks.append(ints(i + 1, *range(first, first + 8)))
-    units = f"{'kg':>20}{'m':>20}{'s':>20}"
     node_rows = "\n".join(nodes)
     brick_rows = "\n".join(bricks)
-    starter = f"""#RADIOSS STARTER
-/BEGIN
-bar
-{ints(2023, 0)}
-{units}
-{units}
-/MAT/ELAST/1
+    return (
+        header(name)
+        + f"""/MAT/ELAST/1
 Linear elastic, zero Poisson ratio
 {reals(density)}
 {reals(young, 0)}
-/PROP/SOLID/1
-Hexahedra
-{ints(24, 0, 0, 0, 0, 0, 0, 0)}{reals(0)}
-{reals(0, 0, 0, 0, 0)}
-{reals(0, 0, 0, 0, 0)}
-/PART/1
+{solid()}/PART/1
 Bar
 {ints(1, 1)}
 /NODE
 {node_rows}
 /BRICK/1
 {brick_rows}
-/GRNOD/GENE/1
+"""
+    )
+
+
+def decks(length, side, young, density, speed, cells, arrival):
+    last = 4 * (cells + 1)
+    starter = elastic_bar("bar", length, side, young, density, cells)
+    starter += f"""/GRNOD/GENE/1
 Fixed end
 {ints(1, 4)}
 /GRNOD/GENE/2
@@ -102,13 +116,7 @@ Free end
 {ints(last, 0)}tip
 /END
 """
-    engine = f"""/RUN/bar/1
-{reals(1.5 * arrival)}
-/PRINT/1
-/TFILE
-{reals(arrival / 200)}
-"""
-    return starter, engine
+    return starter, engine_deck("bar", 1.5 * arrival, arrival / 200)
 
 
 def measure(path, ref, cells, last_step):
