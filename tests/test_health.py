@@ -54,6 +54,49 @@ class Health(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.check([], None)
 
+    def test_sst_limits_and_signs(self):
+        limits = dict(LIMITS, k=1, omega=2000, nut=0.01)
+        health.validate(limits)
+        with self.assertRaises(ValueError):
+            health.validate(dict(LIMITS, k=1))
+        roots = [self.fields(f"processor{i}", "uniform (0 0 0)", "uniform 0")
+                 for i in range(2)]
+        def write(root, field, body):
+            (root / "1" / field).write_text(
+                f"FoamFile {{format ascii;}} internalField {body};"
+            )
+
+        def check():
+            return health.check(roots, "1", 0, limits, lambda **e: self.events.append(e))
+
+        defaults = dict(k=0, omega=10, nut=0)
+        for root in roots:
+            for field, value in defaults.items():
+                write(root, field, f"uniform {value}")
+        self.assertTrue(check())
+        for field in defaults:
+            for bad in [-0.1, "nan", "inf", limits[field] * 2]:
+                with self.subTest(field=field, bad=bad):
+                    write(roots[1], field, f"nonuniform List<scalar> 2 (0.001 {bad})")
+                    self.assertFalse(check())
+                    self.assertEqual(self.events[-1]["sst_rejected_roots"],
+                                     {field: ["processor1"]})
+            write(roots[1], field, f"uniform {defaults[field]}")
+        write(roots[1], "omega", "uniform 0")
+        self.assertFalse(check())
+        json.dumps(self.events, allow_nan=False)
+
+    def test_sst_missing_or_inconsistent(self):
+        rank = self.fields("r", "uniform (0 0 0)", "uniform 0")
+        with self.assertRaises(FileNotFoundError):
+            health.check([rank], "1", 0, LIMITS, lambda **kw: None, sst=True)
+        for name, data in [("k", "2 (0 1)"), ("omega", "1 (1)"), ("nut", "2 (0 0)")]:
+            (rank / "1" / name).write_text(
+                f"FoamFile {{format ascii;}} internalField nonuniform List<scalar> {data};"
+            )
+        with self.assertRaisesRegex(ValueError, "inconsistent"):
+            health.check([rank], "1", 0, LIMITS, lambda **kw: None, sst=True)
+
     def test_malformed_and_nonfinite(self):
         rank = self.fields("r", "uniform (0 0 nan)", "uniform -inf")
         self.assertFalse(self.check([rank]))

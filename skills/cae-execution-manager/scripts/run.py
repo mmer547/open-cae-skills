@@ -70,6 +70,8 @@ def identify(job):
     )
     if "checkpoint_limits" in job:
         health.validate(job["checkpoint_limits"])
+        if "k" in job["checkpoint_limits"] and not (job.get("sst") or "case" in job):
+            raise ValueError("SST limits require an SST job or an existing case")
     if set(job) - common - specific:
         raise ValueError("unknown job options " + str(set(job) - common - specific))
     if "layer_height" in job and (
@@ -191,11 +193,12 @@ def execute(job, out, solver, resume, recover=False):
     stamp = d / "state.json"
 
     limits = job.get("checkpoint_limits")
-    required = (
-        ["U", "p"]
-        + job.get("required_fields", [])
-        + (["k", "omega", "nut"] if job.get("sst") else [])
+    required = ["U", "p"] + job.get("required_fields", [])
+    sst = bool(
+        job.get("sst") or (limits and "k" in limits) or set(health.SST) <= set(required)
     )
+    if sst:
+        required.extend(k for k in health.SST if k not in required)
 
     def event(**kw):
         msg = dict(at=time.time(), job=name, **kw)
@@ -210,7 +213,7 @@ def execute(job, out, solver, resume, recover=False):
         if not re.fullmatch(r"(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?", t):
             raise ValueError("invalid checkpoint time")
         written = all(checkpoints.complete(r / t, required) for r in roots)
-        if not health.check(roots if written else [], t, error, limits, event):
+        if not health.check(roots if written else [], t, error, limits, event, sst):
             return False
         if written:
             checkpoints.index(case, n, required, save, only=t)
@@ -320,6 +323,7 @@ def execute(job, out, solver, resume, recover=False):
             sort_keys=True,
         ).encode()
         + source_hash(job).encode()
+        + (b"sst-health-v1" if limits and sst else b"")
         + os.getenv("WM_PROJECT_VERSION", "").encode()
     ).hexdigest()
     if n > 1 and (

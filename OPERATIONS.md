@@ -29,6 +29,25 @@ CAE_HEALTH_2606=1 python3 -B -m unittest discover -s tests -p test_health.py -v
 
 20×20 セル、Re=1000 の icoFoam で Δt=0.04 s、毎ステップ保存とした試験では、0.16 s の出力が3項目すべてで上限を超えました。0.12 s に戻り Δt=0.02 s で 0.6 s まで完了しました。速度上限を 0.46 m/s に変更した別試験では 0.12 s、0.08 s の順に戻り、再試行2回で停止しました。
 
+### kOmegaSST の内部場と MPI の復旧
+
+既存の case では以下のように3場の上限をまとめて追加します。値は試験用であり、物性・格子・壁面処理に応じて調整してください。生成ケースの sst が true の場合、または required_fields に3場をすべて含めた場合は、基本3項目の checkpoint_limits だけでも符号と有限性を検査します。checkpoint_limits 自体を省略すると数値検査は無効です。旧版の検査済み記録を流用しないよう、SST 数値検査を有効にしたジョブの入力ハッシュを更新しています。該当する既存ジョブは新規出力先から開始してください。
+
+```json
+{"checkpoint_limits":{"speed":2,"pressure":5,"continuity":0.01,"k":1,"omega":2000,"nut":0.01}}
+```
+
+全ランクで k（m²/s²）と nut（m²/s）は非負、omega（1/s）は正の有限値を要求します。events.jsonl の metrics は各場の最大値、sst_min は最小値、sst_rejected_roots は違反した場ごとのランク名です。一つでも違反するとその時刻を全ランクで除外します。
+
+WSL の OpenFOAM v2606 と Open MPI 4.1.6 で次の試験を実行しました。出力先には未使用のパスを指定します。--execute を省略すると入力だけを作成します。
+
+```bash
+ulimit -c 0
+python3 benchmarks/sst_mpi.py runs/sst-mpi --execute
+```
+
+pimpleFoam、kOmegaSST、20×20 セル、2並列。意図的に大きな Δt=0.05 s を使用し、0.15 s と再試行後の 0.20 s で両ランクの omega が上限を超えました。0.10 s、0.05 s の順に戻り、Δt=0.0125 s で 0.30 s まで完了しました。これは復旧動作の確認用で、乱流モデルの精度検証には使えません。発散の時刻や形態は環境に依存します。
+
 ## N11・N12・N14　停止と復旧
 
 ```bash

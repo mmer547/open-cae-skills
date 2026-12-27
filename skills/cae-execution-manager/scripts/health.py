@@ -3,13 +3,14 @@
 import math
 import re
 
+SST = ("k", "omega", "nut")
 BASE = {"speed", "pressure", "continuity"}
 
 
 def validate(limits):
     if (
         not isinstance(limits, dict)
-        or set(limits) != BASE
+        or set(limits) not in (BASE, BASE.union(SST))
         or any(
             type(x) not in (float, int) or not 0 < x < math.inf
             for x in limits.values()
@@ -17,6 +18,7 @@ def validate(limits):
     ):
         raise ValueError(
             "checkpoint_limits requires positive finite speed, pressure, continuity"
+            " and optionally all of k, omega, nut"
         )
 
 
@@ -71,8 +73,10 @@ def extrema(path, vector=False):
     return minimum, maximum, count if listed else None
 
 
-def check(roots, t, error, limits, event):
+def check(roots, t, error, limits, event, sst=False):
     metrics = {}
+    minima = {}
+    rejected = {}
     if float(t):
         if error is None:
             raise ValueError(f"missing continuity errors at {t}")
@@ -83,16 +87,33 @@ def check(roots, t, error, limits, event):
         low, high, p_count = extrema(folder / "p")
         pressure = max(abs(low), abs(high))
         sizes = {u_count, p_count}
+        if sst or "k" in limits:
+            for field in SST:
+                lo, hi, size = extrema(folder / field)
+                sizes.add(size)
+                minima[field] = min(minima.get(field, math.inf), lo)
+                metrics[field] = max(metrics.get(field, -math.inf), hi)
+                if (
+                    not math.isfinite(hi)
+                    or lo < 0
+                    or (field == "omega" and lo == 0)
+                    or hi > limits.get(field, math.inf)
+                ):
+                    rejected.setdefault(field, []).append(root.name)
         if len(sizes - {None}) > 1:
             raise ValueError(f"inconsistent field sizes in {folder}")
         metrics["speed"] = max(metrics.get("speed", 0), speed)
         metrics["pressure"] = max(metrics.get("pressure", 0), pressure)
-    failed = [k for k, v in metrics.items() if v > limits[k]]
+    failed = [k for k, v in metrics.items() if k in rejected or v > limits.get(k, math.inf)]
     if failed or "speed" in metrics:
         event(
             stage="checkpoint_rejected" if failed else "checkpoint_health",
             step=t,
             exceeded=failed,
+            **(dict(
+                sst_min={k: v if math.isfinite(v) else "nonfinite" for k, v in minima.items()},
+                sst_rejected_roots=rejected,
+            ) if minima else {}),
             metrics={
                 k: v if math.isfinite(v) else "nonfinite" for k, v in metrics.items()
             },
