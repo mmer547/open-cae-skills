@@ -579,7 +579,7 @@ def main():
     p.add_argument(
         "--prefix",
         type=Path,
-        help="trusted setup prefix for tension, plasticity, heat, airfoil",
+        help="trusted setup prefix for CalculiX, Elmer and SU2",
     )
     p.add_argument("--resume", action="store_true")
     p.add_argument("--recover", action="store_true")

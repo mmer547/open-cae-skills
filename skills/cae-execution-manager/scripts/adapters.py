@@ -18,13 +18,30 @@ templates = {
         "calculix-assistant",
         "length width height force young poisson yield_stress hardening",
     ),
+    "ccx_contact": (
+        "ccx",
+        "calculix-assistant",
+        "width height young gap stroke penalty",
+    ),
+    "ccx_transient": (
+        "ccx",
+        "calculix-assistant",
+        "length width young density velocity elements samples",
+    ),
     "heat": ("elmer", "elmer-fem-assistant", "length height hot cold k"),
     "airfoil": ("su2", "su2-assistant", "mesh config"),
 }
 
 
-def plan(job):
+def template(job):
     profile, skill, fields = templates[job["analysis"]]
+    if job["analysis"] in ("tension", "plasticity") and "elements" in job:
+        fields += " elements"
+    return profile, skill, fields
+
+
+def plan(job):
+    profile, skill, fields = template(job)
     if set(job) != {"analysis", "name", *fields.split()}:
         raise ValueError("expected " + fields)
     for k in fields.split():
@@ -39,6 +56,15 @@ def plan(job):
             raise ValueError(k)
     if profile == "elmer" and job["hot"] <= job["cold"]:
         raise ValueError("temperature order")
+    if "elements" in job:
+        minimum = 2 if job["analysis"] == "ccx_transient" else 1
+        if type(job["elements"]) is not int or not minimum <= job["elements"] <= 100:
+            raise ValueError("invalid axial element count")
+    if job["analysis"] == "ccx_transient":
+        if type(job["samples"]) is not int or not 20 <= job["samples"] <= 400:
+            raise ValueError("expected 20 to 400 time increments")
+    if job["analysis"] == "ccx_contact" and job["gap"] >= job["stroke"]:
+        raise ValueError("stroke must close the initial gap")
     if job["analysis"] == "plasticity":
         stress = job["force"] / job["width"] / job["height"]
         plastic = (stress - job["yield_stress"]) / job["hardening"]
@@ -48,7 +74,7 @@ def plan(job):
 
 
 def run(job, out, prefix, resume, root, save):
-    profile, skill, fields = templates[job["analysis"]]
+    profile, skill, fields = template(job)
     d = out / job["name"]
     stamp = d / "state.json"
     h = hashlib.sha256(json.dumps(job, sort_keys=True).encode())
@@ -103,7 +129,10 @@ def run(job, out, prefix, resume, root, save):
             [scripts / "verify_step.py", job["config"], job["mesh"], work / "case"]
         )
     else:
-        cmd.extend([scripts / "run.py", work / "case"])
+        if job["analysis"] in ("ccx_contact", "ccx_transient"):
+            cmd.extend([scripts / "response.py", job["analysis"][4:], work / "case"])
+        else:
+            cmd.extend([scripts / "run.py", work / "case"])
         for key in fields.split():
             cmd.extend(["--" + key.replace("_", "-"), str(job[key])])
     if profile == "su2" and previous and (previous / "inputs").exists():
@@ -156,7 +185,10 @@ def run(job, out, prefix, resume, root, save):
         )
         if abs(data["computed_mid_K"] - data["reference_mid_K"]) > 1e-5:
             status = "review"
-    if profile == "ccx" and (
+    if job["analysis"] in ("ccx_contact", "ccx_transient"):
+        if data["status"] != "within_limits":
+            status = "review"
+    elif profile == "ccx" and (
         data.get("status", "within_limits") != "within_limits"
         or len(data["u_mm"]) != 4
         or not all(

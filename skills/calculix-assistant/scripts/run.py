@@ -1,14 +1,15 @@
-"""Generate or solve a C3D8 elastic or elastoplastic tension benchmark."""
+"""Generate or solve an axially meshed C3D8 elastic or plastic tension benchmark."""
 
 import argparse
 import hashlib
 import json
-import re
 import shutil
 import subprocess
 from pathlib import Path
 
+from ccx_io import executable, report, solve
 from ccx_results import evaluate
+from restart_state import check_state
 from tension import Bar
 
 
@@ -38,24 +39,12 @@ def restore(source, out, bar, solver):
     saved = json.loads((source / "checkpoint.json").read_text(encoding="utf8"))
     if saved != checkpoint(source, bar, solver):
         raise ValueError("restart file or solver differs from checked load step")
+    check_state(source / "test.rout", bar)
     out.mkdir()
     target = out / "test.rin"
     shutil.copyfile(source / "test.rout", target)
     if digest(target) != saved["restart_sha256"]:
         raise ValueError("restart copy mismatch")
-
-
-def solve(out, solver):
-    log = out / "solver.log"
-    with log.open("xb") as stream:
-        process = subprocess.run(
-            [solver, "test"], cwd=out, stdout=stream, stderr=subprocess.STDOUT, timeout=120
-        )
-    text = log.read_text(encoding="utf8", errors="replace")
-    if process.returncode or "*ERROR" in text or "Job finished" not in text:
-        raise ValueError(f"CalculiX did not finish successfully, see {log}")
-    version = re.search(r"CalculiX Version ([\d.]+)", text)
-    return version.group(1) if version else "unknown"
 
 
 def run(args, bar):
@@ -66,12 +55,7 @@ def run(args, bar):
     steps = (1, 2) if bar.plastic and not args.stop_after_load else (1,)
     if args.restart_from:
         steps = (2,)
-    solver = None
-    if args.execute:
-        location = shutil.which(args.ccx)
-        if not location:
-            raise ValueError("cannot find CalculiX, specify --ccx PATH")
-        solver = Path(location).resolve()
+    solver = executable(args.ccx) if args.execute else None
 
     out = args.out
     if args.restart_from:
@@ -82,6 +66,7 @@ def run(args, bar):
     peak = bar.reference(1.0)
     result = dict(
         executed=args.execute,
+        elements=bar.elements,
         status="generated",
         steps=steps,
         reference_stress_MPa=peak["sxx_MPa"],
@@ -101,12 +86,19 @@ def run(args, bar):
             result.update(
                 u_mm=u, max_relative_error=max(abs(v / peak["u_mm"] - 1) for v in u)
             )
-        if args.stop_after_load and result["status"] == "within_limits":
-            state = checkpoint(out, bar, solver)
-            (out / "checkpoint.json").write_text(json.dumps(state), encoding="utf8")
-    (out / "result.json").write_text(
-        json.dumps(result, indent=2, allow_nan=False) + "\n", encoding="utf8"
-    )
+        if args.stop_after_load:
+            result["restart_ready"] = False
+            if result["status"] == "within_limits":
+                try:
+                    points = check_state(out / "test.rout", bar)
+                except ValueError as exc:
+                    result["status"] = "review"
+                    result["failed_fields"].append("restart_state")
+                    result["restart_error"] = str(exc)
+                else:
+                    state = checkpoint(out, bar, solver)
+                    (out / "checkpoint.json").write_text(json.dumps(state), encoding="utf8")
+                    result.update(restart_ready=True, checked_state_points=points)
     return result
 
 
@@ -119,6 +111,7 @@ def main():
         p.add_argument("--" + key, type=float, required=True)
     p.add_argument("--yield-stress", type=float, help="initial yield stress [MPa]")
     p.add_argument("--hardening", type=float, help="d(stress)/d(plastic strain) [MPa]")
+    p.add_argument("--elements", type=int, default=1, help="axial C3D8 subdivisions (1–100)")
     mode = p.add_mutually_exclusive_group()
     mode.add_argument("--stop-after-load", action="store_true", help="save step 1 only")
     mode.add_argument("--restart-from", type=Path, help="resume unloading from step 1")
@@ -133,12 +126,11 @@ def main():
             args.poisson,
             args.yield_stress,
             args.hardening,
+            args.elements,
         )
-        result = run(args, bar)
+        return report(args.out, run(args, bar))
     except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
         p.error(str(exc))
-    print(json.dumps(result, allow_nan=False))
-    return 1 if result["status"] == "review" else 0
 
 
 if __name__ == "__main__":

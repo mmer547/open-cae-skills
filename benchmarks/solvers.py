@@ -103,17 +103,26 @@ elif a.profile == "ccx":
         "displacement mismatch",
     )
     result.update(data)
-    cycle = json.loads((root.parent / "examples/plasticity.json").read_text())["jobs"][0]
-    params = [
-        item
-        for key, value in cycle.items()
-        if key not in {"analysis", "name"}
-        for item in ("--" + key.replace("_", "-"), value)
-    ]
-    plastic = cli("calculix-assistant", out / "cycle", *params, "--execute")
-    require(plastic["status"] == "within_limits", "plastic loading history mismatch")
+    jobs = json.loads((root.parent / "examples/calculix.json").read_text())["jobs"]
+    histories = {}
+    for job in jobs:
+        kind = job["analysis"]
+        args = [out / job["name"]]
+        script = "run.py"
+        if kind.startswith("ccx_"):
+            args.insert(0, kind[4:])
+            script = "response.py"
+        for key, value in job.items():
+            if key not in {"analysis", "name"}:
+                args.extend(["--" + key.replace("_", "-"), value])
+        data = cli("calculix-assistant", *args, "--execute", script=script)
+        require(data["status"] == "within_limits", kind + " history mismatch")
+        histories[kind] = data
+    plastic = histories["plasticity"]
     result["residual_u_mm"] = plastic["observed"]["unload"]["u_mm"]
     result["residual_peeq"] = plastic["observed"]["unload"]["peeq"]
+    result["contact"] = histories["ccx_contact"]["observed"]
+    result["transient"] = histories["ccx_transient"]["observed"]
 elif a.profile == "elmer":
     import vtk
 

@@ -4,6 +4,7 @@ import csv
 import json
 import os
 from pathlib import Path
+import struct
 import subprocess
 import sys
 import tempfile
@@ -13,6 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / "skills/calculix-assistant/scripts"
 sys.path.insert(0, str(SCRIPTS))
 from ccx_results import evaluate, increments, tables
+from restart_state import check_state
 from tension import Bar
 
 ELASTIC = "--length 100 --width 10 --height 10 --force 30000 --young 200000 --poisson .3".split()
@@ -102,6 +104,44 @@ class Calculix(unittest.TestCase):
         self.assertAlmostEqual(float(records[0]["max_error_u_mm"]), 0.005)
         self.assertEqual(result["observed"]["unload"]["peeq"], [0.005] * 8)
 
+    def test_multiple_elements_share_nodes_and_all_points_are_checked(self):
+        self.cli("bar", *PLASTIC, "--elements", "8")
+        text = (self.d / "bar/test.inp").read_text()
+        rows = text.split("*ELEMENT,TYPE=C3D8,ELSET=ALLVOL\n")[1].split("*NSET")[0]
+        mesh = [set(r.split(",")[1:]) for r in rows.splitlines()]
+        self.assertEqual(len(mesh), 8)
+        self.assertEqual(len(set.union(*mesh)), 36)
+        self.assertTrue(all(len(a & b) == 4 for a, b in zip(mesh, mesh[1:])))
+        self.cli("bad", *ELASTIC, "--elements", "0", code=2)
+        text = synthetic(1, 0.65, 300, 0.005)
+        with self.assertRaises(ValueError):
+            list(tables(text, 2))
+        data = "equivalent plastic strain (elem, integ.pnt.,pe)for set ALLVOL and time 1\n"
+        data += "".join(f"{e} {i} {e/1000}\n" for e in (2, 1) for i in range(8, 0, -1))
+        self.assertEqual(next(tables(data, 2))[2], [0.001]*8 + [0.002]*8)
+        with self.assertRaises(ValueError):
+            list(tables(data.replace("2 7 ", "2 8 "), 2))
+
+    def test_restart_state_in_all_integration_points(self):
+        def entry(data):
+            size = struct.pack("<I", len(data))
+            return size + data + size
+
+        sample = struct.pack("<13d", 0.005, 0.005, -0.0025, -0.0025, *([0.0]*9))
+        file = self.d / "test.rout"
+        header = entry(b"Version 2.22") + entry(bytes(8*6*8))*2
+        tail = (entry(bytes(52*8)) + entry(bytes(16)) + entry(b"asc")
+                + entry(struct.pack("<d", 1.0)) + entry(bytes(8)))
+        file.write_bytes(header + entry(sample*8) + tail)
+        self.assertEqual(check_state(file, BAR), 8)
+        for invalid in [b"", entry(sample*7), entry(sample*7 + bytes(len(sample)))]:
+            file.write_bytes(header + invalid + tail)
+            with self.assertRaises(ValueError):
+                check_state(file, BAR)
+        file.write_bytes(header + entry(sample*8) + tail[:-1])
+        with self.assertRaises(ValueError):
+            check_state(file, BAR)
+
     def test_unloading_lost_history(self):
         (self.d / "test.sta").write_text("2 1 1 2 2 1 1\n")
         (self.d / "test.dat").write_text(synthetic(2, 0.2, 0, 0.002))
@@ -156,12 +196,22 @@ class Calculix(unittest.TestCase):
 
     @unittest.skipUnless(os.getenv("CAE_CCX"), "requires CAE_CCX")
     def test_solver_cycle_and_restart(self):
-        args = [*PLASTIC, "--execute", "--ccx", os.environ["CAE_CCX"]]
+        args = [*PLASTIC, "--elements", "8", "--execute", "--ccx", os.environ["CAE_CCX"]]
         full = self.cli("continuous", *args)
         self.assertEqual(full["status"], "within_limits")
-        load = self.cli("load", *args, "--stop-after-load")
+        self.assertEqual(full["observed"]["unload"]["peeq"], [0.005] * 64)
+        stock = os.environ.get("CAE_CCX_EXPECT_MISSING_STATE") == "1"
+        load = self.cli("load", *args, "--stop-after-load", code=1 if stock else 0)
         self.assertEqual(load["observed"]["load"]["u_mm"], [0.65] * 4)
         folder = self.d / "load"
+        if stock:
+            self.assertEqual(load["failed_fields"], ["restart_state"])
+            self.assertFalse(load["restart_ready"])
+            self.assertFalse((folder / "checkpoint.json").exists())
+            self.cli("invalid", *args, "--restart-from", folder, code=2)
+            self.assertFalse((self.d / "invalid").exists())
+            return
+        self.assertEqual(load["checked_state_points"], 64)
         resumed = self.cli("resumed", *args, "--restart-from", folder)
         self.assertEqual(resumed["status"], "within_limits")
         for key in ("u_mm", "peeq"):

@@ -1,8 +1,35 @@
-"""A homogeneous C3D8 bar, in mm, N and MPa."""
+"""An axially subdivided homogeneous C3D8 bar, in mm, N and MPa."""
 
 import math
 from dataclasses import dataclass
 from typing import Optional
+
+
+def axial_mesh(length, width, height, elements):
+    """Keep the original end node IDs, including on refined grids."""
+    faces = [(1, 4, 8, 5)]
+    faces.extend(tuple(range(9 + 4*i, 13 + 4*i)) for i in range(elements - 1))
+    faces.append((2, 3, 7, 6))
+    corners = ((0, 0), (width, 0), (width, height), (0, height))
+    nodes = {}
+    for i, face in enumerate(faces):
+        x = 0 if i == 0 else length if i == elements else length * (i / elements)
+        for node, (y, z) in zip(face, corners):
+            nodes[node] = f"{node},{x},{y},{z}"
+    lines = ["*NODE", *(nodes[n] for n in sorted(nodes)), "*ELEMENT,TYPE=C3D8,ELSET=ALLVOL"]
+    for i, (a, b) in enumerate(zip(faces, faces[1:]), 1):
+        ids = [i, a[0], b[0], b[1], a[1], a[3], b[3], b[2], a[2]]
+        lines.append(",".join(map(str, ids)))
+    for name, ids in (
+        ("LEFT", sorted(faces[0])),
+        ("RIGHT", sorted(faces[-1])),
+        ("BASEY", sorted(n for f in faces for n in (f[0], f[3]))),
+        ("BASEZ", sorted(n for f in faces for n in (f[0], f[1]))),
+    ):
+        lines.append(f"*NSET,NSET={name}")
+        for start in range(0, len(ids), 16):
+            lines.append(",".join(map(str, ids[start:start + 16])))
+    return "\n".join(lines), faces
 
 
 @dataclass(frozen=True)
@@ -15,6 +42,7 @@ class Bar:
     poisson: float
     yield_stress: Optional[float] = None
     hardening: Optional[float] = None
+    elements: int = 1
 
     @property
     def plastic(self):
@@ -25,6 +53,8 @@ class Bar:
         return self.force / (self.width * self.height)
 
     def __post_init__(self):
+        if type(self.elements) is not int or not 1 <= self.elements <= 100:
+            raise ValueError("expected 1 to 100 axial elements")
         if self.plastic != (self.hardening is not None):
             raise ValueError("supply both --yield-stress and --hardening")
         if not -1 < self.poisson < 0.5 or any(
@@ -59,7 +89,7 @@ class Bar:
         return values
 
     def model(self):
-        x, y, z = self.length, self.width, self.height
+        mesh, _ = axial_mesh(self.length, self.width, self.height, self.elements)
         material = f"*ELASTIC\n{self.young},{self.poisson}\n"
         if self.plastic:
             material += (
@@ -68,25 +98,7 @@ class Bar:
             )
         return f"""*HEADING
 Uniaxial test
-*NODE
-1,0,0,0
-2,{x},0,0
-3,{x},{y},0
-4,0,{y},0
-5,0,0,{z}
-6,{x},0,{z}
-7,{x},{y},{z}
-8,0,{y},{z}
-*ELEMENT,TYPE=C3D8,ELSET=ALLVOL
-1,1,2,3,4,5,6,7,8
-*NSET,NSET=LEFT
-1,4,5,8
-*NSET,NSET=RIGHT
-2,3,6,7
-*NSET,NSET=BASEY
-1,2,5,6
-*NSET,NSET=BASEZ
-1,2,3,4
+{mesh}
 *MATERIAL,NAME=MAT
 {material}*SOLID SECTION,ELSET=ALLVOL,MATERIAL=MAT
 *BOUNDARY

@@ -1,0 +1,38 @@
+{
+  "jobs": [
+    {
+      "name": "bar8",
+      "analysis": "plasticity",
+      "length": 100,
+      "width": 10,
+      "height": 10,
+      "young": 200000,
+      "poisson": 0.3,
+      "force": 30000,
+      "yield_stress": 250,
+      "hardening": 10000,
+      "elements": 8
+    },
+    {
+      "name": "press",
+      "analysis": "ccx_contact",
+      "width": 10,
+      "height": 10,
+      "young": 200000,
+      "gap": 0.022,
+      "stroke": 0.05,
+      "penalty": 100000
+    },
+    {
+      "name": "mode1",
+      "analysis": "ccx_transient",
+      "length": 100,
+      "width": 10,
+      "young": 200000,
+      "density": 8e-9,
+      "velocity": 1000,
+      "elements": 16,
+      "samples": 80
+    }
+  ]
+}

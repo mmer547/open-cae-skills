@@ -114,25 +114,31 @@ python skills/freecad-parametric-designer/scripts/run.py plate.step --xyz 80 40 
 
 ### 16. [calculix-assistant](skills/calculix-assistant/SKILL.md)
 
-Python 3.9以上。単一C3D8要素の一軸引張を生成します。寸法はmm、力はN、応力と弾性・硬化係数はMPaです。弾塑性例は初期降伏応力250 MPa、塑性ひずみに対する硬化係数10,000 MPaで、負荷後にゼロまで除荷します。
+Python 3.9以上。引張は軸方向にC3D8要素を1〜100個並べます。寸法はmm、力はN、応力と弾性・硬化係数はMPaです。弾塑性例は初期降伏応力250 MPa、塑性ひずみに対する硬化係数10,000 MPaで、負荷後にゼロまで除荷します。
 
 ```sh
 python skills/calculix-assistant/scripts/run.py tension --length 100 --width 10 --height 5 --force 1000 --young 210000 --poisson .3
-python skills/calculix-assistant/scripts/run.py cycle --length 100 --width 10 --height 10 --force 30000 --young 200000 --poisson .3 --yield-stress 250 --hardening 10000
+python skills/calculix-assistant/scripts/run.py cycle --length 100 --width 10 --height 10 --force 30000 --young 200000 --poisson .3 --yield-stress 250 --hardening 10000 --elements 8
+python skills/calculix-assistant/scripts/response.py contact press --width 10 --height 10 --young 200000 --gap 0.022 --stroke 0.05 --penalty 100000
+python skills/calculix-assistant/scripts/response.py transient mode --length 100 --width 10 --young 200000 --density 8e-9 --velocity 1000 --elements 16 --samples 80
 ```
 
-既定は入力と理論値の生成です。以下はWindows PowerShellでの実計算例です。インストール先に合わせて実行ファイルを指定し、出力には新しいディレクトリ名を使います。
+既定は入力と理論値の生成です。計算するには新しい出力先で `--execute` を加えます。接触は隙間と押込量をmm、ペナルティ剛性をMPa/mmで指定し、再開口までの反力を照合します。過渡応答は密度をt/mm³、初速をmm/sで指定し、固定自由棒の縦振動を1周期計算します。Linuxでは[3例題の一括実行](EXECUTION.md)もできます。
+
+以下はWindows PowerShellでの再起動試験です。インストール先に合わせて実行ファイルを指定し、出力には新しいディレクトリ名を使います。
 
 ```powershell
 $runner = 'skills/calculix-assistant/scripts/run.py'
 $ccx = 'C:\PrePoMax v2.6.0\Solver\ccx_dynamic.exe'
-$model = @('--length',100,'--width',10,'--height',10,'--force',30000,'--young',200000,'--poisson',0.3,'--yield-stress',250,'--hardening',10000)
+$model = @('--length',100,'--width',10,'--height',10,'--force',30000,'--young',200000,'--poisson',0.3,'--yield-stress',250,'--hardening',10000,'--elements',8)
 python $runner continuous @model --ccx $ccx --execute
+if ($LASTEXITCODE) { throw 'Check the continuous solution' }
 python $runner loaded @model --ccx $ccx --execute --stop-after-load
+if ($LASTEXITCODE) { throw 'Check the plastic state before restart' }
 python $runner unloaded @model --ccx $ccx --execute --restart-from loaded
 ```
 
-負荷だけを計算した `loaded` の検証済み保存データから、別の出力先に除荷を再開します。入力条件、実行ファイル、保存データを変更した場合は停止します。信頼できる保存元だけを指定してください。各出力先の `history.csv` と `result.json` で全増分の判定、残留変位と相当塑性ひずみを比較します。[検証記録](VERIFICATION.md#calculix)にLinux版2.20での再開時の不一致を記載しています。
+負荷だけを計算した `loaded` の検証済み保存データから、別の出力先に除荷を再開します。入力条件、実行ファイル、保存データを変更した場合は停止します。信頼できる保存元だけを指定してください。各出力先の `history.csv` と `result.json` で全増分の判定、残留変位と相当塑性ひずみを比較します。[2.20の内部状態欠落](VERIFICATION.md#calculix)で `restart_ready` が偽なら2.22で負荷から計算し直します。
 
 ### 17. [elmer-fem-assistant](skills/elmer-fem-assistant/SKILL.md)
 

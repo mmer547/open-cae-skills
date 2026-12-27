@@ -15,7 +15,7 @@
 | 8, 10–11 | snappyHexMesh dictionary, lid-driven cavity generation, plan and log diagnosis | 1912 and 2412 cavity tested. No snappyHexMesh execution |
 | 9 | ParaView 5.13.2 slice, contour and streamlines saved as VTP | PNG rendering not tested |
 | 12–14 | Wall distance, inlet k, seeded design repeatability, constrained Pareto front | Re-evaluate proposals with actual solvers |
-| 16 | [C3D8 elastic and plastic load histories](#calculix) | Restart mismatch detected on Linux ccx 2.20 |
+| 16 | [Multi-element tension, contact and transient dynamics](#calculix) | Plastic restart checked on 2.22, missing state rejected on 2.20 |
 | 17 | Four triangular elements, analytical heat flux and midpoint temperature | Elmer 26.2 midpoint checked |
 | 18 | Marker validation, two configurations, bounded step on synthetic derivatives | SU2 8.3.0 direct, adjoint, projection, deformation and trial tested |
 | 19–20 | Five inspection stages, CSV, manifest, report and review exit code | Read-only inspection chain. No solver scheduling |
@@ -98,22 +98,48 @@ elasticity. The ring mesh only exercises the SU2 input format.
 
 ## CalculiX
 
-[実行手順](GUIDE.md#16-calculix-assistant)・[一括実行の入力](examples/plasticity.json)・[テスト](tests/test_calculix.py)
+[実行手順](GUIDE.md#16-calculix-assistant)・[一括実行の入力](examples/calculix.json)・[引張と再開のテスト](tests/test_calculix.py)・[応答のテスト](tests/test_calculix_response.py)
 
-100 × 10 × 10 mmの単一C3D8要素、E = 200,000 MPa、ν = 0.3、初期降伏応力250 MPa、線形等方硬化係数10,000 MPa。幾何学的非線形を無効化し、30,000 Nまで引っ張ってから除荷しました。静解析の理論値は最大応力300 MPa、最大変位0.65 mm、残留変位0.50 mm、除荷後の相当塑性ひずみ（PEEQ）0.005です。
+### 1要素と8要素の弾塑性引張
 
-| 環境 | 実行 | 残留変位 [mm] | 除荷後のPEEQ | 判定 |
-| --- | --- | ---: | ---: | --- |
-| Windows、PrePoMax同梱 ccx 2.22 | 連続 | 0.50 | 0.005 | within_limits |
-| 同上 | 負荷後の保存データから再開 | 0.50 | 0.005 | within_limits |
-| WSL Ubuntu 24.04、Debian版 ccx 2.20 | 連続 | 0.50 | 0.005 | within_limits |
-| 同上 | 負荷後の保存データから再開 | 0.20 | 0.002 | review |
+100 × 10 × 10 mmの棒、E = 200,000 MPa、ν = 0.3、初期降伏応力250 MPa、線形等方硬化係数10,000 MPa。微小変形で30,000 Nまで引っ張ってから除荷しました。最大応力300 MPa、最大変位0.65 mm、残留変位0.50 mm、除荷後の相当塑性ひずみ（PEEQ）0.005が理論値です。
 
-Windowsでは連続計算の20増分と、分割した負荷・除荷各10増分の履歴が一致しました。Linux版2.20の再開では、ソルバーが正常終了を表示しても除荷の変位とPEEQが理論値を外れ、スクリプトは終了コード1を返しました。この構成では連続計算を使用してください。両環境で版とビルドが異なり、原因は未特定です。
+| 環境 | 連続計算の残留変位 | 再開後の残留変位 | 再開後のPEEQ | 現行スキルの扱い |
+| --- | ---: | ---: | ---: | --- |
+| Windows、PrePoMax同梱 2.22 | 0.50 mm | 0.50 mm | 0.005 | 再開可 |
+| WSL Ubuntu 24.04、公式ソース 2.22 | 0.50 mm | 0.50 mm | 0.005 | 再開可 |
+| 同WSL、Debian版 2.20 | 0.50 mm | 0.20 mm | 0.002 | 内部状態欠落を検出して再開を拒否 |
 
-各収束増分で右端4節点の軸変位、全8積分点の軸応力とPEEQを検査します。各点の許容誤差は理論値の絶対値の10⁻⁵倍と絶対許容値（変位10⁻¹⁰ mm、応力10⁻⁶ MPa、PEEQ 10⁻¹²）の大きい方です。時間軸は静解析の荷重パラメータです。実験、接触、多要素の精度、増分途中の復旧は未検証です。
+再開前の検査を追加する前に、1要素と8要素で上表の差を再現しました。8要素は36節点・64積分点です。各収束増分で右端4節点の軸変位、全積分点の軸応力とPEEQを個別に比較します。許容誤差は理論値の絶対値の10⁻⁵倍と絶対許容値（変位10⁻¹⁰ mm、応力10⁻⁶ MPa、PEEQ 10⁻¹²）の大きい方です。初速や慣性は与えず、静解析の時間軸は荷重パラメータです。
 
-通常のテストには模擬データでの不一致、欠落、非有限値、保存データの変更を含みます。`CAE_CCX` に信頼できる実行ファイルを指定すると `python -B -m unittest discover -s tests -p test_calculix.py -v` で連続計算と再開の一致も要求します。上記の2.20環境ではこの追加試験は不合格になります。週次の `benchmarks/solvers.py ccx` は弾性例と弾塑性の連続計算を対象にします。
+### 2.20の保存データに塑性ひずみが残らない原因
+
+負荷終了時は両版ともPEEQが0.005です。再開直後の最初の増分（全体の荷重パラメータ1.1、軸応力270 MPa）で、2.20の変位は連続時の0.635 mmから0.335 mmに、PEEQは0.005から0.002に変わりました。軸応力は一致していました。0.002はその応力まで新たに単調負荷したときの塑性ひずみ (270−250)/10,000 に相当します。
+
+[公式2.20のソース](https://www.dhondt.de/ccx_2.20.src.tar.bz2)の `calinput.f:233` で接触方式の変数 `mortar` は −2 に初期化され、この非接触例の保存ファイルでも −2 でした。`restartwrite.f:456–462` と `restartread.f:442–448` は0または1のときだけ内部状態 `xstate` を処理します。このため13変数 × 8積分点 × 8バイトのレコードが1要素の保存データから欠落しました。[公式2.22](https://www.dhondt.de/ccx_2.22.src.tar.bz2)では1以外を処理する分岐があります。
+
+**対照試験**　同一WSL、同一コンパイラ設定・ライブラリ・1要素入力で、2.20の保存・読込・読み飛ばし（`restartwrite.f`、`restartread.f`、`skip.f`）の `xstate` 分岐だけを `mortar.eq.0` から `mortar.ne.1` に替えました。元のビルドでは10,101バイト、変更したビルドでは10,941バイトでした。差の840バイトは内部状態832バイトと前後の4バイトずつのレコード長に一致します。再開後の残留変位は0.20 mmから0.50 mmに戻りました。変更版は切り分け専用です。利用時は公式2.22で負荷から再計算します。
+
+[再開前検査](skills/calculix-assistant/scripts/restart_state.py)は、生成した非接触モデルの保存形式で、全積分点の有限性・PEEQ・塑性ひずみ成分を検査します。欠落や非対応形式は `--stop-after-load` 時に `review`、`restart_ready=false` とし、再開用の `checkpoint.json` を発行しません。旧版で作った保存データも再検査します。レコード長4バイト、リトルエンディアンの倍精度形式に限定しています。保存データの修復、異なる版・実行ファイル間の引き継ぎには対応しません。
+
+### 接触と過渡応答
+
+Windows版2.22、WSLの2.20と2.22で以下の標準例を実行し、表示桁で同じ結果を得ました。
+
+| 試験 | 照合項目 | 理論値・許容値 | 計算結果 |
+| --- | --- | ---: | ---: |
+| 摩擦なし接触 | 最大反力 | 25,454.545 N | 25,454.544 N |
+| 同上 | 最大食い込み | 0.002545455 mm | 0.002545460 mm |
+| 同上 | 除荷後の隙間 | 0.022 mm | 0.022 mm |
+| 縦振動 | 先端の変位振幅 | 0.01273240 mm | 0.01272728 mm（標本最大値） |
+| 同上 | 振幅で正規化した最大変位誤差 | 1%以下 | 0.0707% |
+| 同上 | 振幅で正規化した最大速度誤差 | 1%以下 | 0.0541% |
+
+**接触**　10 mm角の2立方体に線形ペナルティ面接触を設定しました。各1要素、ν = 0、横変位拘束、E = 200,000 MPa。間隔0.022 mmの半分まで接近する初期化ステップを設け、合計0.05 mm押し込んで戻します。初期化中に接触させると最大反力だけが合っていても途中の反力が外れたため、全増分の照合を行います。剛性K = 100,000 MPa/mm、断面積A、高さh、隙間g、押込量dで反力は A max(0,d−g)/(2h/E+1/K)。全30増分のうち13増分で接触し、上下反力の和の最大絶対値は2×10⁻¹² N未満でした。反力・釣り合いには最大理論反力の10⁻⁵倍、移動量・4組の対向節点の隙間には最大押込量の10⁻⁵倍を使用します。
+
+**過渡応答**　長さ100 mm、幅10 mm、ν = 0、E = 200,000 MPa、密度8×10⁻⁹ t/mm³の固定自由棒に、先端で1,000 mm/sとなる1次モードの正弦分布初速を与えます。波速5×10⁶ mm/s、理論周期80 µs。16要素・時間刻み1 µsで、陰解法による先端4節点の変位と速度を理論正弦波・余弦波と全80時刻で比較しました。Windowsで要素数だけを4にした場合は最大変位誤差3.69%、時間分割だけを20にした場合は4.84%で、両方とも `review` になりました。標準例の合格は格子・時間刻みの独立性や実験との一致を保証しません。接触と過渡のネイティブ再開は対象外です。
+
+[再現方法とLinuxのビルド条件](benchmarks/README.md#calculix-220--222)も参照してください。
 
 ## Technical references
 
