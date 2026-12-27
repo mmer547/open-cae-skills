@@ -1,24 +1,15 @@
 """Generate or solve an axially meshed C3D8 elastic or plastic tension benchmark."""
 
 import argparse
-import hashlib
 import json
 import shutil
 import subprocess
 from pathlib import Path
 
-from ccx_io import executable, report, solve
+from ccx_io import digest, executable, report, solve
 from ccx_results import evaluate
 from restart_state import check_state
 from tension import Bar
-
-
-def digest(path):
-    with path.open("rb") as stream:
-        h = hashlib.sha256()
-        for chunk in iter(lambda: stream.read(1 << 20), b""):
-            h.update(chunk)
-        return h.hexdigest()
 
 
 def checkpoint(folder, bar, solver):

@@ -55,7 +55,9 @@ class Transient:
             velocity_amplitude_mm_s=self.velocity,
         )
 
-    def deck(self):
+    def deck(self, stage="full"):
+        if stage != "full" and self.samples % 2:
+            raise ValueError("half-period restart requires an even sample count")
         mesh, faces = axial_mesh(self.length, self.width, self.width, self.elements)
         lines = [f"""*HEADING
 First axial mode
@@ -76,13 +78,20 @@ LEFT,1,1
             speed = self.velocity * math.sin(math.pi * i / (2 * self.elements))
             for node in face:
                 lines.append(f"{node},1,{speed:.12g}")
+        if stage == "resume":
+            lines = ["*RESTART,READ,STEP=1"]
+        span = self.duration if stage == "full" else self.duration / 2
         lines.append(f"""*STEP,INC={self.samples + 1},NLGEOM=NO
 *DYNAMIC,DIRECT,ALPHA=0.
-{self.duration/self.samples:.12g},{self.duration:.12g}
+{self.duration/self.samples:.12g},{span:.12g}
 *NODE PRINT,NSET=RIGHT
 U
 V
-*END STEP""")
+*NODE FILE
+U,V""")
+        if stage == "save":
+            lines.append("*RESTART,WRITE,FREQUENCY=1")
+        lines.append("*END STEP")
         return "\n".join(lines) + "\n"
 
     def measure(self, time, fields, failed):
@@ -104,8 +113,8 @@ V
             velocity_error_fraction=ev,
         )
 
-    def summarize(self, rows, failed):
-        if len(rows) != self.samples or any(
+    def summarize(self, rows, failed, partial=False):
+        if len(rows) != (self.samples // 2 if partial else self.samples) or any(
             not math.isclose(r["time"], self.duration * i / self.samples, abs_tol=self.duration * 6e-6)
             for i, r in enumerate(rows, 1)
         ):

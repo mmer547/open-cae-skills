@@ -13,11 +13,18 @@ ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / "skills/calculix-assistant/scripts"
 sys.path.insert(0, str(SCRIPTS))
 from contact import Contact
+from inspect_inp import inspect
+from nonlinear import Friction, Stretch
 from response import evaluate
+from spectrum import Buckling, Frequency, modes
 from transient import Transient
 
 CONTACT = Contact(10, 10, 200000, 0.022, 0.05, 100000)
 MODE = Transient(100, 10, 200000, 8e-9, 1000, 16, 80)
+SLIDE = Friction(10, 10, 200000, 0.022, 0.05, 100000, .2, 100000, .01)
+STRETCH = Stretch(100, 10, 200000, .2, 8)
+FREQUENCY = Frequency(100, 10, 200000, 8e-9, 16)
+COLUMN = Buckling(500, 10, 12, 200000, 16)
 
 
 class Response(unittest.TestCase):
@@ -27,7 +34,7 @@ class Response(unittest.TestCase):
         self.d = Path(tmp.name)
 
     def cli(self, name, model, *options, code=0):
-        analysis = "contact" if isinstance(model, Contact) else "transient"
+        analysis = type(model).__name__.lower()
         args = [s for k, v in vars(model).items() for s in ("--" + k, str(v))]
         proc = subprocess.run(
             [sys.executable, "-B", SCRIPTS / "response.py", analysis, self.d / name,
@@ -75,6 +82,47 @@ class Response(unittest.TestCase):
         CONTACT.measure(2, fields, failed)
         self.assertTrue({"force_balance", "gap"}.issubset(failed))
 
+    def test_nonlinear_and_spectral_inputs(self):
+        for model, key, bad in [(SLIDE, "slide", "1e-5"), (STRETCH, "strain", "2"),
+                                (FREQUENCY, "density", "0"), (COLUMN, "height", "30")]:
+            name = type(model).__name__
+            self.cli(name, model)
+            result = inspect(self.d / name / "test.inp")
+            self.assertEqual(result["status"], "screened", result)
+            self.cli("invalid", model, "--" + key, bad, code=2)
+            self.cli("invalid", model, "--stop-at-checkpoint", code=2)
+        self.assertAlmostEqual(STRETCH.force(1), 5280000)
+        self.assertAlmostEqual(COLUMN.reference()["critical_load_N"][0], math.pi**2 * 200)
+        self.assertEqual(FREQUENCY.reference()["frequency_Hz"], [12500, 37500, 62500])
+        self.assertAlmostEqual(SLIDE.reference()["slip_threshold_mm"], .000509090909)
+
+    def test_invalid_spectrum_and_nonlinear_reactions(self):
+        for row in ("1 1 1 1 0", "1 1 1 0.15915494 2", "2 1 1 0.15915494 0"):
+            with self.assertRaises(ValueError):
+                modes("EIGENVALUE OUTPUT\n" + row, True)
+        for row in ("1 NaN", "1 12\n2 11", "1 -1"):
+            with self.assertRaises(ValueError):
+                modes("BUCKLING FACTOR OUTPUT\n" + row, False)
+        failed = set()
+        STRETCH.measure(1., {"u": [20]*4, "rf": [1e6]*4}, failed)
+        self.assertEqual(failed, {"reaction"})
+        SLIDE.measure(3., {"u": [[0]*3]*16, "rf": [[0]*3]*16}, failed)
+        self.assertTrue({"normal_force", "tangential_force", "imposed_motion"} <= failed)
+
+    @unittest.skipUnless(os.getenv("CAE_CCX"), "requires CAE_CCX")
+    def test_nonlinear_and_spectral_runs(self):
+        args = ["--execute", "--ccx", os.environ["CAE_CCX"]]
+        for model in (SLIDE, STRETCH, FREQUENCY, COLUMN):
+            with self.subTest(model=model):
+                name = type(model).__name__
+                result = self.cli(name, model, *args)
+                self.assertEqual(result["status"], "within_limits", result)
+                self.assertIn("DISP", (self.d / name / "test.frd").read_text())
+                if model == SLIDE:
+                    self.assertAlmostEqual(result["observed"]["sliding_ratio"], .2, places=4)
+        coarse = self.cli("coarse", FREQUENCY, *args, "--elements", "8", code=1)
+        self.assertEqual(coarse["failed_fields"], ["frequency_Hz"])
+
     def test_velocity_and_zero_crossing(self):
         failed = set()
         fields = dict(u=[MODE.amplitude]*4, v=[0]*4)
@@ -97,6 +145,44 @@ class Response(unittest.TestCase):
             with self.assertRaises(ValueError):
                 evaluate(self.d, MODE)
         self.assertFalse((self.d / "history.csv").exists())
+
+    def test_restart_inputs(self):
+        self.cli("odd", MODE, "--stop-at-checkpoint", "--samples", "81", code=2)
+        self.cli("bad", CONTACT, "--restart-from", self.d, code=2)
+        self.assertFalse((self.d / "bad").exists())
+
+    @unittest.skipUnless(os.getenv("CAE_CCX"), "requires CAE_CCX")
+    def test_response_restart(self):
+        import csv
+        args = ["--execute", "--ccx", os.environ["CAE_CCX"]]
+        for prefix, model in (("press", CONTACT), ("mode", MODE)):
+            with self.subTest(model=prefix):
+                start = self.d / prefix
+                full = self.cli(prefix + "-full", model, *args)
+                first = self.cli(prefix, model, *args, "--stop-at-checkpoint")
+                self.assertTrue(first["restart_ready"])
+                resume = [*args, "--restart-from", start]
+                result = self.cli(prefix + "-resume", model, *resume)
+                self.assertEqual(result["increments"], full["increments"])
+                self.assertEqual(result["status"], "within_limits")
+                def rows(suffix):
+                    with (self.d / (prefix + suffix) / "history.csv").open() as stream:
+                        return list(csv.DictReader(stream))
+                for a, b in zip(rows("-full"), rows("-resume")):
+                    for key in a.keys() - {"step", "increment"}:
+                        if key == "closed":
+                            self.assertEqual(a[key], b[key])
+                        else:
+                            self.assertTrue(math.isclose(float(a[key]), float(b[key]),
+                                            rel_tol=2e-6, abs_tol=1e-8), (key, a[key], b[key]))
+                self.cli("changed", model, *resume, "--young", "199999", code=2)
+                for ext in ("dat", "sta", "rout"):
+                    path = start / ("test." + ext)
+                    original = path.read_bytes()
+                    path.write_bytes(original + b"!")
+                    self.cli("corrupt", model, *resume, code=2)
+                    self.assertFalse((self.d / "corrupt").exists())
+                    path.write_bytes(original)
 
     @unittest.skipUnless(os.getenv("CAE_CCX"), "requires CAE_CCX")
     def test_actual_histories(self):

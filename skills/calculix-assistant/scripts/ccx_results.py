@@ -100,7 +100,7 @@ def read_tables(text, schema):
             if key in values:
                 raise ValueError(f"duplicate {label} row")
             components = list(map(number, row[1:] if nodal else row[2:]))
-            values[key] = components[component]
+            values[key] = components if component is None else components[component]
         if set(values) != set(ids):
             raise ValueError(f"incomplete {label} table")
         yield number(time), field, [values[i] for i in ids]

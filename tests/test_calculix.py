@@ -178,6 +178,13 @@ class Calculix(unittest.TestCase):
             with self.assertRaises(ValueError):
                 increments(bad, (2,))
 
+    def test_el_file_only_on_continuous_run(self):
+        self.assertIn("*EL FILE\nS", BAR.deck((1, 2)))
+        resumed = BAR.deck((2,))
+        self.assertNotIn("*EL FILE", resumed)
+        self.assertIn("*EL PRINT,ELSET=ALLVOL\nS\nPEEQ", resumed)
+        self.assertIn("*NODE FILE\nU", resumed)
+
     def test_restore_rejects_modified_files_before_solving(self):
         self.cli("load", *PLASTIC, "--stop-after-load")
         folder = self.d / "load"

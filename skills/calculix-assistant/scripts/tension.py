@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from typing import Optional
 
 
-def axial_mesh(length, width, height, elements):
+def axial_mesh(length, width, height, elements, element_type="C3D8"):
     """Keep the original end node IDs, including on refined grids."""
     faces = [(1, 4, 8, 5)]
     faces.extend(tuple(range(9 + 4*i, 13 + 4*i)) for i in range(elements - 1))
@@ -16,7 +16,7 @@ def axial_mesh(length, width, height, elements):
         x = 0 if i == 0 else length if i == elements else length * (i / elements)
         for node, (y, z) in zip(face, corners):
             nodes[node] = f"{node},{x},{y},{z}"
-    lines = ["*NODE", *(nodes[n] for n in sorted(nodes)), "*ELEMENT,TYPE=C3D8,ELSET=ALLVOL"]
+    lines = ["*NODE", *(nodes[n] for n in sorted(nodes)), f"*ELEMENT,TYPE={element_type},ELSET=ALLVOL"]
     for i, (a, b) in enumerate(zip(faces, faces[1:]), 1):
         ids = [i, a[0], b[0], b[1], a[1], a[3], b[3], b[2], a[2]]
         lines.append(",".join(map(str, ids)))
@@ -107,23 +107,28 @@ BASEY,2,2
 BASEZ,3,3
 """
 
-    def step(self, force, save=False):
+    def step(self, force, save=False, resume=False):
         control = (
             "*STEP,NLGEOM=NO\n*STATIC\n0.1,1.,1.e-6,0.1"
             if self.plastic
             else "*STEP\n*STATIC"
         )
+        # Keep the existing load checkpoint digest. Enabling *EL FILE on
+        # resume crashes Linux 2.22 here. The full *EL PRINT remains in DAT.
+        output = "*RESTART,WRITE,FREQUENCY=1\n" if save else "*NODE FILE\nU\n"
+        if not save and not resume:
+            output += "*EL FILE\nS\n"
         return (
             f"{control}\n*CLOAD\nRIGHT,1,{force / 4}\n"
             "*NODE PRINT,NSET=RIGHT\nU\n*EL PRINT,ELSET=ALLVOL\nS\n"
             + ("PEEQ\n" if self.plastic else "")
-            + ("*RESTART,WRITE,FREQUENCY=1\n" if save else "")
+            + output
             + "*END STEP\n"
         )
 
     def deck(self, steps):
         if steps == (2,):
-            return "*RESTART,READ,STEP=1\n" + self.step(0.0)
+            return "*RESTART,READ,STEP=1\n" + self.step(0.0, resume=True)
         save = self.plastic and steps == (1,)
         deck = self.model() + self.step(self.force, save)
         return deck + (self.step(0.0) if 2 in steps else "")

@@ -1,10 +1,19 @@
 """Shared command-line handling for generated CalculiX examples."""
 
+import hashlib
 import json
 from pathlib import Path
 import re
 import shutil
 import subprocess
+
+
+def digest(path):
+    with path.open("rb") as stream:
+        h = hashlib.sha256()
+        for chunk in iter(lambda: stream.read(1 << 20), b""):
+            h.update(chunk)
+        return h.hexdigest()
 
 
 def executable(name):

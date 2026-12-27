@@ -42,9 +42,9 @@ class Contact:
             final_gap_mm=self.gap,
         )
 
-    def deck(self):
+    def geometry(self):
         w, h = self.width, self.height
-        lines = ["*HEADING", "Frictionless compression and release", "*NODE,NSET=ALL"]
+        lines = ["*HEADING", "Compression of two blocks", "*NODE,NSET=ALL"]
         for i, z in enumerate([0, h, h + self.gap, 2 * h + self.gap]):
             for j, (x, y) in enumerate([(0, 0), (w, 0), (w, w), (0, w)], 1):
                 lines.append(f"{4*i+j},{x},{y},{z}")
@@ -65,23 +65,44 @@ class Contact:
 2,S1
 *SURFACE INTERACTION,NAME=LINEAR
 *SURFACE BEHAVIOR,PRESSURE-OVERCLOSURE=LINEAR
-{self.penalty}
-*CONTACT PAIR,INTERACTION=LINEAR,TYPE=SURFACE TO SURFACE
+{self.penalty}""")
+        return lines
+
+    def interaction(self):
+        return []
+
+    def last_move(self):
+        return "TOP,3,3,0.0"
+
+    def deck(self, stage="full"):
+        lines = self.geometry()
+        lines.extend(self.interaction())
+        lines.append("""*CONTACT PAIR,INTERACTION=LINEAR,TYPE=SURFACE TO SURFACE
 UPPER,LOWER
 *BOUNDARY
 ALL,1,2
 BASE,3,3""")
         # Keep the surfaces apart throughout the initialization step.
-        for u in (-self.gap / 2, -self.stroke, 0.0):
+        moves = [f"TOP,3,3,{-self.gap/2}", f"TOP,3,3,{-self.stroke}", self.last_move()]
+        if stage == "save":
+            moves = moves[:2]
+        if stage == "resume":
+            lines = ["*RESTART,READ,STEP=2"]
+            moves = moves[2:]
+        for i, move in enumerate(moves):
             lines.append(f"""*STEP,NLGEOM=NO
 *STATIC
 0.1,1.,1.e-6,0.1
 *BOUNDARY
-TOP,3,3,{u}
+{move}
 *NODE PRINT,NSET=ALL
 U
 RF
-*END STEP""")
+*NODE FILE
+U,RF""")
+            if stage == "save" and i == 1:
+                lines.append("*RESTART,WRITE,FREQUENCY=1")
+            lines.append("*END STEP")
         return "\n".join(lines) + "\n"
 
     def measure(self, time, fields, failed):
@@ -119,9 +140,9 @@ RF
             closed=bottom > tol_f,
         )
 
-    def summarize(self, rows, failed):
+    def summarize(self, rows, failed, partial=False):
         peak = max(rows, key=lambda r: r["base_N"])
-        if rows[0]["closed"] or not peak["closed"] or rows[-1]["closed"]:
+        if rows[0]["closed"] or not peak["closed"] or rows[-1]["closed"] != partial:
             failed.add("contact_cycle")
         return dict(
             peak_reaction_N=peak["base_N"],
