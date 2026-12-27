@@ -1,5 +1,6 @@
 """Standalone checks and opt-in regression against a trusted OpenCourant package."""
 
+import csv
 import json
 import math
 import os
@@ -14,6 +15,9 @@ ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / "skills/opencourant-assistant/scripts"
 LISTING = (ROOT / "examples/opencourant.out").read_text(encoding="ascii")
 with patch.object(sys, "path", [str(SCRIPTS), *sys.path]), patch.dict(sys.modules):
+    import checkpoint
+    import deck
+    import grid
     import run as oc
 
 
@@ -76,6 +80,302 @@ class OpenCourant(unittest.TestCase):
         engine = (case / "bar_0001.rad").read_text().splitlines()
         self.assertAlmostEqual(float(engine[1]), 3e-4)
         self.assertEqual({p.suffix for p in case.iterdir()}, {".json", ".rad"})
+
+    def test_plan_and_preflight(self):
+        planned = self.cli("--plan", "--case", "contact", "--checkpoint")
+        self.assertEqual(planned["stop_s"], planned["reference"]["end_s"] / 2)
+        self.assertFalse(list(self.work.iterdir()))
+        self.cli("--execute", "--plan", code=2)
+        for name in oc.DEFAULTS:
+            _, _, starter, engine = oc.prepare(name, {}, 1)
+            report = deck.check(name, starter, engine)
+            self.assertAlmostEqual(report["min_scaled_corner_jacobian"], 1)
+            self.assertEqual(
+                report["solids"], {"failure": 2, "plastic": 1}.get(name, 100)
+            )
+        self.cli("input")
+        path = self.work / "input/bar_0000.rad"
+        original = path.read_bytes()
+        self.assertEqual(self.cli(path, script="case.py")["mesh"]["nodes"], 404)
+        self.cli(
+            path,
+            "--execute",
+            "--out",
+            "bad",
+            "--root",
+            "missing",
+            script="case.py",
+            code=2,
+        )
+        self.assertEqual(path.read_bytes(), original)
+        self.assertFalse((self.work / "bad").exists())
+
+    def test_preflight_rejects_broken_decks(self):
+        ints, reals = oc.bar.ints, oc.bar.reals
+        _, _, s, e = oc.prepare("contact", {}, 1)
+        first = ints(1, *range(1, 9))
+        for old, new in [
+            (first, ints(1, 2, 1, 3, 4, 5, 6, 7, 8)),
+            (first, ints(1, 1, 2, 3, 4, 5, 6, 7, 999)),
+            (first, ints(1, 1, 1, 3, 4, 5, 6, 7, 8)),
+            ("/END", "#include other.rad\n/END"),
+            ("/BRICK/1", "/BRICK/9"),
+            ("011 000" + ints(0, 3), "011 000" + ints(7, 3)),
+            (reals(-1, 0, 0), reals(math.nan, 0, 0)),
+            ("FNX", "INVALID"),
+        ]:
+            with self.subTest(new=new), self.assertRaises(ValueError):
+                deck.check("contact", s.replace(old, new), e)
+        with self.assertRaises(ValueError):
+            deck.check("contact", s, e.replace("/contact/", "/other/"))
+        _, _, s, e = oc.prepare("drop", {}, 1)
+        with self.assertRaisesRegex(ValueError, "missing function"):
+            deck.check(
+                "drop", s.replace(ints(0) + "         X", ints(7) + "         X"), e
+            )
+
+    def test_live_cycles_thresholds_and_csv(self):
+        path = self.work / "engine.out"
+        path.write_text(LISTING.split("NORMAL TERMINATION")[0])
+        self.assertEqual(
+            self.cli("engine", path, "--live", script="inspect_out.py")["status"],
+            "partial",
+        )
+        path.write_text(LISTING)
+        args = [
+            "engine",
+            path,
+            "--min-step",
+            "1e-4",
+            "--max-error-percent",
+            ".15",
+            "--csv",
+            "cycles.csv",
+        ]
+        data = self.cli(*args, script="inspect_out.py", code=1)
+        self.assertEqual(data["first_violations"]["step"]["cycle"], 1)
+        self.assertEqual(data["first_violations"]["error_percent"]["line"], 6)
+        with (self.work / "cycles.csv").open() as stream:
+            rows = list(csv.DictReader(stream))
+        self.assertEqual(len(rows), 3)
+        self.assertEqual(float(rows[1]["internal"]), 0.2372)
+        self.cli(*args, script="inspect_out.py", code=2)
+        self.cli(
+            "engine", path, "--max-added-mass", "nan", script="inspect_out.py", code=2
+        )
+        path.write_text(LISTING.replace("0.800      0.000", "0.800      0.100"))
+        data = self.cli(
+            "engine", path, "--max-added-mass", ".05", script="inspect_out.py", code=1
+        )
+        self.assertEqual(data["max_abs_added_mass"], 0.1)
+        self.assertIn("events", self.listing("engine", LISTING + "NEGATIVE VOLUME", 1))
+        self.listing("engine", LISTING.replace("CYCLES  : 3", "CYCLES  : 4"), 1)
+
+    def test_grid_requires_comparable_monotonic_results(self):
+        result = grid.estimate([1.16, 1.04, 1.01], 2)
+        self.assertAlmostEqual(result["order"], 2)
+        self.assertAlmostEqual(result["extrapolated"], 1)
+        self.assertAlmostEqual(result["gci_fine_percent"], 1.25 / 1.01)
+        for values in ([3, 2, 3], [3, 2, 2], [4, 3, 1]):
+            self.assertNotIn("gci_fine_percent", grid.estimate(values, 2))
+        runs = [
+            {"case": "bar", "ranks": 1, "inputs_si": {"cells": n}}
+            for n in (50, 100, 200)
+        ]
+        runs[1]["ranks"] = 2
+        with self.assertRaisesRegex(ValueError, "keep case"):
+            grid.study(runs)
+
+    def test_checkpoint_files_and_seam(self):
+        data = {"case": "bar", "ranks": 2}
+        for name in (
+            "bar_0000.rad",
+            "bar_0001.rad",
+            "bar_0000.out",
+            "bar_0001.out",
+            "barT01.csv",
+            "bar_0001_0001.rst",
+        ):
+            (self.work / name).write_text("abc")
+        with self.assertRaisesRegex(ValueError, "domains"):
+            checkpoint.fingerprint(self.work, data)
+        last = self.work / "bar_0001_0002.rst"
+        last.write_text("123")
+        original = checkpoint.fingerprint(self.work, data)
+        last.write_text("124")
+        self.assertNotEqual(original, checkpoint.fingerprint(self.work, data))
+        last.write_text("")
+        with self.assertRaisesRegex(ValueError, "empty"):
+            checkpoint.fingerprint(self.work, data)
+        f = self.work / "first"
+        f.write_text("time,v\n0,1\n1,2\n")
+        before = {"last_time": 1, "last_step": 1, "target_time": 2}
+        after = {"first_time": 2, "last_step": 1, "target_time": 4}
+        for i, rows in enumerate(
+            ("time,v\n1,2\n3,3\n", "time,v\n4,1\n", "time,x\n2,1\n", "time,v\n")
+        ):
+            last.write_text(rows)
+            with self.assertRaises(ValueError):
+                checkpoint.join_history(
+                    f, last, self.work / str(i), {"interval_s": 0.5}, before, after
+                )
+        with self.assertRaisesRegex(ValueError, "continue"):
+            checkpoint.join_history(
+                f,
+                last,
+                self.work / "bad",
+                {"interval_s": 0.5},
+                before,
+                dict(after, first_time=3),
+            )
+
+    def test_batch_arguments_and_protected_resume(self):
+        manager = ROOT / "skills/cae-execution-manager/scripts"
+        with (
+            patch.object(sys, "path", [str(manager), *sys.path]),
+            patch.dict(sys.modules),
+        ):
+            import adapters
+        job = {
+            "name": "job",
+            "analysis": "opencourant",
+            "model": "drop",
+            "ranks": 2,
+            "parameters": {"height": 0.01},
+        }
+        self.assertEqual(adapters.plan(job), "opencourant")
+        for bad in ({"help": 1}, {"execute": 1}, {"height": -1}, {"time": 1}):
+            with self.assertRaises(ValueError):
+                adapters.plan(dict(job, parameters=bad))
+        with self.assertRaises(ValueError):
+            adapters.plan(dict(job, model="plastic", parameters={}))
+        import hashlib
+
+        stamp = self.work / "job/state.json"
+        stamp.parent.mkdir()
+        state = {
+            "status": "solved",
+            "input": hashlib.sha256(
+                json.dumps(job, sort_keys=True).encode()
+            ).hexdigest(),
+            "attempt": "attempt-x",
+            "files": {"missing": "expected"},
+        }
+        stamp.write_text(json.dumps(state))
+        for _ in range(2):
+            with self.assertRaisesRegex(ValueError, "modified solver output"):
+                adapters.run(job, self.work, None, True, ROOT / "skills", self.fail)
+            self.assertEqual(json.loads(stamp.read_text()), state)
+
+    @unittest.skipUnless(
+        os.getenv("OPENCOURANT_TEST_ROOT"), "set OPENCOURANT_TEST_ROOT"
+    )
+    def test_real_restart_and_tamper(self):
+        opts = [
+            "--execute",
+            "--root",
+            Path(os.environ["OPENCOURANT_TEST_ROOT"]).resolve(),
+        ]
+        mpi = os.getenv("OPENCOURANT_TEST_MPI") == "1"
+        for name, ranks in (("contact", 2 if mpi else 1), ("failure", 1)):
+            full = self.real(name, ranks)
+            saved = self.work / (name + "-stop")
+            result = self.cli(
+                saved, "--case", name, "--ranks", str(ranks), "--checkpoint", *opts
+            )
+            self.assertEqual(result["status"], "checkpointed")
+            self.assertNotIn("observed", result)
+            self.assertEqual(self.cli(saved, script="resume.py")["status"], "ready")
+            target = self.work / (name + "-resume")
+            done = self.cli(saved, target, *opts, script="resume.py")
+            self.assertEqual(done["total_cycles"], full["engine"]["cycles"])
+            self.assertEqual(done["observed"], full["observed"])
+            with (
+                (self.work / f"{name}-{ranks}" / f"{name}T01.csv").open() as a,
+                (target / "history.csv").open() as b,
+            ):
+                self.assertEqual(list(csv.reader(a)), list(csv.reader(b)))
+            part = saved / f"{name}_0001_{ranks:04d}.rst"
+            raw = part.read_bytes()
+            part.write_bytes(raw[:-1])
+            self.cli(saved, "reject", *opts, script="resume.py", code=2)
+            self.assertFalse((self.work / "reject").exists())
+            part.write_bytes(raw)
+            csvpath = saved / f"{name}T01.csv"
+            csvpath.write_text("\n".join(csvpath.read_text().splitlines()[:2]) + "\n")
+            with self.assertRaisesRegex(ValueError, "incomplete"):
+                checkpoint.check_samples(saved, result)
+
+    @unittest.skipUnless(
+        os.getenv("OPENCOURANT_TEST_ROOT"), "set OPENCOURANT_TEST_ROOT"
+    )
+    def test_real_existing_case_and_grid(self):
+        opts = [
+            "--execute",
+            "--root",
+            Path(os.environ["OPENCOURANT_TEST_ROOT"]).resolve(),
+        ]
+        for n in ("50", "100", "200"):
+            self.cli(n, "--cells", n, *opts)
+        info = self.cli("50", "100", "200", script="grid.py")
+        self.assertEqual(info["status"], "estimated")
+        self.assertLess(info["gci_fine_percent"], 0.2)
+        d = self.cli("100/bar_0000.rad", "--out", "copied", *opts, script="case.py")
+        self.assertEqual(d["status"], "completed")
+        self.assertGreater(d["samples"], 100)
+        self.assertNotIn("relative_errors", d)
+        (self.work / "50/bar_0000.rad").write_text("changed")
+        self.cli("50", "100", "200", script="grid.py", code=2)
+
+    @unittest.skipUnless(
+        sys.platform == "linux" and os.getenv("OPENCOURANT_TEST_ROOT"),
+        "requires Linux manager and OPENCOURANT_TEST_ROOT",
+    )
+    def test_real_interrupted_batch_restart(self):
+        manager = ROOT / "skills/cae-execution-manager/scripts"
+        with (
+            patch.object(sys, "path", [str(manager), *sys.path]),
+            patch.dict(sys.modules),
+        ):
+            import adapters
+        job = {
+            "analysis": "opencourant",
+            "model": "bar",
+            "name": "sample",
+            "halfway": True,
+            "tolerance": 0,
+        }
+        stamp = self.work / "sample/state.json"
+
+        def save(path, data):
+            path.write_text(json.dumps(data))
+
+        def solve():
+            return adapters.run(job, self.work, None, True, ROOT / "skills", save)
+
+        def stop(path, data):
+            save(path, data)
+            if path == stamp and data["status"] == "checkpointed":
+                raise InterruptedError
+
+        with patch.dict(
+            os.environ,
+            OPENCOURANT_PATH=str(Path(os.environ["OPENCOURANT_TEST_ROOT"]).resolve()),
+        ):
+            with self.assertRaises(InterruptedError):
+                adapters.run(job, self.work, None, False, ROOT / "skills", stop)
+            first = json.loads(stamp.read_text())
+            final = solve()
+            self.assertEqual(final["checkpoint"], first["attempt"])
+            self.assertNotEqual(final["attempt"], first["attempt"])
+            self.assertEqual(final["status"], "review")
+            self.assertEqual(solve(), final)
+            folder = stamp.parent / final["attempt"]
+            self.assertFalse((folder / "case/starter.log").exists())
+            self.assertTrue((folder / "case/history.csv").is_file())
+            (folder / "summary.md").write_text("changed")
+            with self.assertRaisesRegex(ValueError, "modified OpenCourant"):
+                solve()
 
     def test_alternate_inputs_and_no_overwrite(self):
         data = self.cli("custom", "--length", ".5", "--speed", "2", "--cells", "50")

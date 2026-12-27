@@ -1,0 +1,11 @@
+{
+  "jobs": [
+    {"name":"coarse","analysis":"opencourant","model":"bar","parameters":{"cells":50}},
+    {"name":"medium","analysis":"opencourant","model":"bar","parameters":{"cells":100}},
+    {"name":"fine","analysis":"opencourant","model":"bar","parameters":{"cells":200}},
+    {"name":"impact","analysis":"opencourant","model":"contact","ranks":2,"halfway":true,"parameters":{"speed":1.0}},
+    {"name":"fall","analysis":"opencourant","model":"drop","parameters":{"height":0.01}},
+    {"name":"yield","analysis":"opencourant","model":"plastic","parameters":{"yield_stress":250000000}},
+    {"name":"rupture","analysis":"opencourant","model":"failure","parameters":{"failure_strain":0.01}}
+  ]
+}
