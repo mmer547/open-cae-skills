@@ -20,7 +20,7 @@
 | 18 | Marker validation, two configurations, bounded step on synthetic derivatives | SU2 8.3.0 direct, adjoint, projection, deformation and trial tested |
 | 19–20 | Five inspection stages, CSV, manifest, report and review exit code | Read-only inspection chain. No solver scheduling |
 | 21 | [Execution and regression records](EXECUTION.md) | Serial/MPI restart, Co retry, snappyHexMesh, thermal, structural and adjoint examples |
-| 22 | [OpenCourant](#opencourant) wave propagation, contact, drop, plasticity, failure and MPI | Elastic rods and single-brick coupons, local MPI on rods only |
+| 22 | [OpenCourant](#opencourant) wave propagation, contact, drop, plasticity, failure, MPI, recovery and VTK | Rods, coupons and a single meshed solid. Local MPI on rods and paired drop tests |
 
 ## OpenCourant
 
@@ -72,10 +72,10 @@ Windows の同梱 Intel MPI と WSL の OpenMPI 4.1.4 で、3例とも直列と�
 テストはリポジトリ直下で実行します。`OPENCOURANT_TEST_ROOT` に上記の展開先を設定すると実計算も含みます。さらに `OPENCOURANT_TEST_MPI=1` を設定すると直列・MPI 比較も有効になります。未設定時はソルバーを起動せず、合成データで異常終了、時刻歴の欠損、未反発、削除要素の取り違え、分割の欠落、ランク数の不一致などを確認します。
 
 ```sh
-python -B -m unittest discover -s tests -p test_opencourant.py -v
+python -B -m unittest discover -s tests -p 'test_opencourant*.py' -v
 ```
 
-実計算と MPI 比較を有効にした OpenCourant のテストは Linux（WSL）で30件すべて合格しました。Windows では29件が合格し、Linux 専用の一括実行の中断試験1件をスキップしました。WSL のリポジトリ全体では87件中71件が合格し、他のスキルで外部ツール・追加ライブラリを使う16件はスキップしました。
+実計算、MPI 比較、Gmsh 5.0.0 を有効にした OpenCourant のテストは Linux（WSL）で50件すべて合格しました。Windows では49件が合格し、Linux 専用の一括実行の中断試験1件をスキップしました。WSL のリポジトリ全体では107件中91件が合格し、他のスキルで外部ツール・追加ライブラリを使う16件はスキップしました。Gmsh のない環境では STEP と STL の実ファイル試験を省きます。
 
 ### OpenCourant operations
 
@@ -85,11 +85,11 @@ python -B -m unittest discover -s tests -p test_opencourant.py -v
 | --- | --- | --- | --- |
 | 入力点検と実行 | 生成した例題の実行 | 既存の2デッキを点検し、別の場所で実行。参照切れと反転した要素を検出 | 例題と同形式の単独の六面体モデル。外部参照、シェル、一般の組立品は対象外 |
 | 異常診断 | 終了、時刻、誤差の最大値 | 計算途中の一覧、サイクルごとの CSV、指定範囲を外れた最初の行を確認 | 印字された時刻だけを判定。閾値は個別に設定 |
-| 並列実行と再開 | 棒の直列・MPI 比較 | 保存した全領域と実行プログラムを照合し、後半を実行。保存ファイルの欠損・変更を検出 | 5例題の中間時刻1か所。単一ホスト、同じランク数。MPI は棒のみ |
+| 並列実行と再開 | 棒の直列・MPI 比較 | 5例題で2～8区間の保存点を検査し、破損前まで戻って再開 | 保存状態の再利用は同一ランク数。変更時は元入力から再計算。単一ホストで例題のうち棒の3例が MPI 対応 |
 | 一括実行と報告 | 単独実行と手動の報告書生成 | WSL で7ジョブを監視し、各ジョブの Markdown と HTML を生成。再利用も確認 | Linux の実行管理機能を使用。失敗時に物性や境界条件を変更しない |
 | 分割数と計算結果の関係 | 手作業で比較 | 到達時刻の誤差、収束次数、外挿値、格子収束指数（GCI）を計算 | 棒の軸方向に等比で細分化する3条件。出力間隔や時間刻みの影響を含む |
 
-以上から、5例題の実行・監視・検証に必要な基本操作は揃いました。OpenFOAM 側で扱う複数の保存時刻からの自動選択、並列数変更、任意形状からの格子作成や場の可視化に相当する作業は、今回の OpenCourant スキルでは未対応です。
+形状からの格子作成、時系列表示、複数保存点からの復旧、並列数の変更に対応しました。OpenFOAM と共通の作業を行える範囲は、形状では単一部品、復旧では現象別の5例題です。対照付き落下と任意の既存デッキは複数保存点からの復旧の対象外です。
 
 **再開結果の比較**　[運用手順](skills/opencourant-assistant/references/operations.md)のとおり、Windows で各例題の終了予定時刻の半分を指定して保存し、別ディレクトリで後半を計算しました。連続計算と同じランク数で、結合した CSV の全列と観測値が一致しました。弾性波176点、塑性と破壊は各681点を直列、接触421点、落下5579点を2ランクで比較しました。WSL の自動試験では、前半保存直後に処理を中断させ、次の試行で Starter を起動せず後半を完了しました。任意の時刻に強制停止した計算からの復旧は未検証です。
 
@@ -98,6 +98,27 @@ python -B -m unittest discover -s tests -p test_opencourant.py -v
 ```sh
 python skills/cfd-verification/scripts/run.py --h 0.005 0.01 0.02 --values 0.00020030738320035038 0.00020083019300558437 0.0002026835833282744
 ```
+
+### OpenCourant integrated drop
+
+Windows x86-64 の同じ配布版で[対照付き落下](skills/opencourant-assistant/references/drop.md)を計算しました。質量18.32 gの正四角錐台を100 mmの高さから静止状態で解放し、重力加速度9.80665 m/s²、床は剛体としました。接触の理論時刻は142.809 ms、衝突速度は1.400475 m/s、運動エネルギーは17.9658 mJです。80要素の計算では両条件とも初めて床の力積を検出した時刻が142.795 ms、直前の速さが1.400006 m/s、運動エネルギーが17.9566 mJでした。
+
+| 80要素の計算 | 最終標本の時刻 (ms) | 上向き力積 (N·s) | 塑性仕事 (mJ) | 削除通知 | エネルギー収支の最大誤差 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 破壊則なし | 146.4072 | 0.03561838 | 14.8373 | 0 | 0.309% |
+| 破壊則あり、D1 = 0.07 | 146.4002 | 0.01089383 | 9.2494 | 4 | 0.296% |
+
+直列と MPI 2ランクで上記の結果が一致しました。破壊ありで削除された要素は最下層の1～4です。運動量から求めた力積との差を衝突直前の理論運動量で割ると、両条件とも0.056%以下でした。破壊ありでは最終標本でも鉛直方向の全運動量が負です。表は観測期間中の結果で、衝突の全過程や破壊エネルギーの評価はできません。
+
+**分割依存性**　断面を2 × 2のまま `--layers` を10、20、30に変えると、破壊ありの削除数は4、4、8、最終の力積は順に0.01272、0.01089、0.01619 N·sでした。破壊則なしは0.03572、0.03562、0.03589 N·sでした。破壊ありの力積は収束を確認できず、材料値は仮定で実測値との比較も行っていません。
+
+**形状と質量**　[メッシュ生成](skills/opencourant-assistant/references/mesh.md)では穴あき板の STEP で最小の正規化ヤコビアンが0.03246から0.07676へ改善しました。1224要素で CAD 体積との差は0.911%です。STL では目標寸法4 mm、1316要素で入力三角形が囲む体積との差は1.787%でした。両形状と10 mm角の立方体を `--approach .0005 --post-time .0015 --frames 20 --failure-strain .02` で計算しました。最初の99.5 mmは自由落下の式を使い、最後の0.5 mmから計算しました。各モデルで六面体の体積に密度を掛けた質量と出力質量が0.1%以内で一致しました。
+
+**可視化**　[時系列変換](skills/opencourant-assistant/references/visualization.md)後に VTK 9.7.3 で23組453フレームを読み直し、時刻、配列、要素数、変位・相当塑性ひずみ・ミーゼス応力の最大値、最終非活性数を照合しました。80要素の直列計算では最寄りの CSV 標本と比べて計測点の軸応力差は最大0.5 Pa、塑性ひずみ差は6 × 10⁻⁸以下でした。ParaView の画面操作は未検証です。
+
+穴あき板 STL は削除通知と最終画像での完全非活性化がともに488要素でした。穴あき板 STEP では510対507、立方体 STL では330対329で、差を `review` として検出しました。立方体 STEP の別条件（`--approach .0002 --failure-strain .005 --frames 12`）では46対42で、1要素が非活性化の途中、3要素が最終画像の後に削除されました。
+
+**保存点と並列数変更**　[複数区間での実行](skills/opencourant-assistant/references/recovery.md)では、5例題とも4区間を結合した CSV 全列が連続計算と一致しました。弾性棒の2ランク計算で第4区間の1領域を破損させると第3区間までを再利用して完了しました。1→2、2→4、2→1ランクの直接再開はソルバーが拒否しました。2→4ランクの再分割では時刻0から計算し直し、元の有効な3区間132標本を照合しました。
 
 ## Reproduction
 

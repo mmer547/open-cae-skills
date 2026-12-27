@@ -80,13 +80,29 @@ def check(name, starter, engine):
     if header[1][1].split() != ["2023", "0"]:
         raise ValueError("expected /BEGIN format 2023 0")
     controls = cards(engine)
-    if [key for _, key, _ in controls] != [f"/RUN/{name}/1", "/PRINT/1", "/TFILE"] or [
-        len(rows) for _, _, rows in controls
-    ] != [1, 0, 1]:
+    if [key for _, key, _ in controls[:3]] != [
+        f"/RUN/{name}/1",
+        "/PRINT/1",
+        "/TFILE",
+    ] or [len(rows) for _, _, rows in controls[:3]] != [1, 0, 1]:
         raise ValueError("expected matching /RUN/name/1, /PRINT/1 and /TFILE")
     end, interval = (number(controls[i][2][0][1]) for i in (0, 2))
     if not 0 < interval <= end:
         raise ValueError("invalid Engine end or output interval")
+    if controls[3:]:
+        output = controls[3:]
+        if [key for _, key, _ in output] != [
+            "/ANIM/DT",
+            "/ANIM/VECT/DISP",
+            "/ANIM/BRICK/TENS/STRESS",
+            "/ANIM/BRICK/VONM",
+            "/ANIM/BRICK/EPSP",
+            "/ANIM/BRICK/OFF",
+        ] or [len(rows) for _, _, rows in output] != [1, 0, 0, 0, 0, 0]:
+            raise ValueError("unsupported Engine output cards")
+        start, spacing = map(number, output[0][2][0][1].split())
+        if not (0 <= start < end and 0 < spacing <= end - start):
+            raise ValueError("invalid animation start or interval")
     ids = defaultdict(set)
     nodes = {}
     bricks = []

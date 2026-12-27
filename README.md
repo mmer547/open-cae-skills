@@ -8,13 +8,16 @@
 
 [第22弾の使い方](GUIDE.md#22-opencourant-assistant) · [スキル定義](skills/opencourant-assistant/SKILL.md) · [Windows・Linux での検証結果](VERIFICATION.md#opencourant)
 
-弾性棒の縦波、剛体壁との接触、重力落下衝撃、弾塑性引張、延性破壊の5例を扱います。棒の3例では単一ホストの MPI にも対応します。次のコマンドは Python 3.9 以上の標準ライブラリだけで、入力生成と模擬ログの点検を試せます。
+[落下試験](skills/opencourant-assistant/references/drop.md)では接触・塑性変形・破壊を同時に扱い、破壊則の有無を比較します。[STEP・STL から六面体を生成](skills/opencourant-assistant/references/mesh.md)し、[変形、応力、塑性ひずみ、要素の状態を ParaView で表示](skills/opencourant-assistant/references/visualization.md)できます。
+
+現象別の5例題では[複数の保存点からの復旧](skills/opencourant-assistant/references/recovery.md)に対応します。棒の3例と対照付き落下試験は単一ホストの MPI でも実行できます。以下の入力生成と模擬ログの点検には Python 3.9 以上の標準ライブラリを使います。
 
 [既存デッキの点検・途中再開・分割数の比較](skills/opencourant-assistant/references/operations.md) · [一括実行と監視](EXECUTION.md#opencourant) · [OpenFOAM と共通の作業と対応範囲](VERIFICATION.md#opencourant-operations)
 
 ```sh
 python skills/opencourant-assistant/scripts/run.py runs/bar-input
 python skills/opencourant-assistant/scripts/run.py runs/drop-input --case drop --height 0.01
+python skills/opencourant-assistant/scripts/drop_test.py runs/paired-input
 python skills/opencourant-assistant/scripts/inspect_out.py engine examples/opencourant.out
 ```
 
@@ -65,7 +68,7 @@ The extended suite includes reproducible solver checks for OpenFOAM 1912 and 241
 | 19 | [cae-report-generator](skills/cae-report-generator/SKILL.md) | 解析結果のJSONを出典と単位付きの技術報告書にまとめる | Generate a traceable Markdown report from one or more JSON outputs. |
 | 20 | [open-cae-orchestrator](skills/open-cae-orchestrator/SKILL.md) | STL・OpenFOAMケース・格子・収束性の点検を連携し報告書を作成 | Coordinate inspection stages, record a manifest and build a Markdown report from local results. |
 | 21 | [cae-execution-manager](skills/cae-execution-manager/SKILL.md) | 格子生成、並列計算、監視、再開、報告 | Plan, run and review supported CAE batches. |
-| 22 | [opencourant-assistant](skills/opencourant-assistant/SKILL.md) | 弾性波・剛体壁接触・落下衝撃・塑性・破壊の検証、MPI 並列実行とログ点検 | Verify explicit rod impact and coupon benchmarks, run local MPI and inspect OpenCourant listings. |
+| 22 | [opencourant-assistant](skills/opencourant-assistant/SKILL.md) | 六面体メッシュの生成、弾性波・接触・塑性・破壊を伴う落下の検証、MPI、復旧と可視化 | Mesh a solid, compare drop tests with and without failure, recover benchmarks and export VTK fields. |
 
 ## まず試す / Quick start
 

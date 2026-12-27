@@ -25,7 +25,14 @@ def history(path, ref, engine, globals_, groups):
             if len(ids) != count or any(header[i] != f"{label} var {i}" for i in ids):
                 raise ValueError(f"expected {count} channels for {label}")
             columns.extend(ids)
+        # After impact the time step may shrink substantially. When available,
+        # use the steps on either side of a gap and allow for CSV rounding.
+        step_index = (
+            1 + globals_.index("TIME STEP") if "TIME STEP" in globals_ else None
+        )
         last = None
+        previous_step = step = engine["last_step"]
+        rounding = 0.0
         for row in reader:
             if len(row) != len(header):
                 raise ValueError(f"invalid history row {reader.line_num}")
@@ -33,15 +40,19 @@ def history(path, ref, engine, globals_, groups):
             t = data[0]
             if (last is None and t != 0) or (last is not None and t <= last):
                 raise ValueError("expected increasing time from zero")
-            if (
-                last is not None
-                and t - last > ref["interval_s"] + 1.1 * engine["last_step"]
-            ):
+            if step_index is not None:
+                step = data[step_index]
+                rounding = 2e-6 * t
+                if step <= 0:
+                    raise ValueError("nonpositive history time step")
+            limit = ref["interval_s"] + 1.1 * max(step, previous_step) + rounding
+            if last is not None and t - last > limit:
                 raise ValueError(f"missing history samples near row {reader.line_num}")
+            previous_step = step
             last = t
             yield data
         if last is None or abs(last - ref["end_s"]) > (
-            ref["interval_s"] + 1.001 * engine["last_step"]
+            ref["interval_s"] + 1.001 * step + rounding
         ):
             raise ValueError("incomplete time history")
 

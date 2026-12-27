@@ -210,3 +210,30 @@ python skills/opencourant-assistant/scripts/resume.py runs/half runs/restored --
 ```
 
 既存デッキの対応範囲、時間刻み・エネルギー誤差の警告、分割数を変えた比較は[運用手順](skills/opencourant-assistant/references/operations.md)にまとめました。[一括実行の例](EXECUTION.md#opencourant)では7件の実計算を監視し、ジョブごとの報告書を作ります。
+
+**接触・塑性変形・破壊を伴う落下**では、高さ100 mmから試験片を剛体床へ落とし、破壊則だけを変えた2通りを比較します。最初の行は内蔵の試験片を使います。2、3行目は手元の単一ソリッドの STEP を使う場合の例です。実計算には `OPENCOURANT_PATH` を設定してください。
+
+```sh
+python skills/opencourant-assistant/scripts/drop_test.py runs/pair --execute
+python skills/opencourant-assistant/scripts/volume_mesh.py plate.step runs/mesh --size-m .006
+python skills/opencourant-assistant/scripts/drop_test.py runs/plate --mesh runs/mesh/mesh.json --approach .0005 --post-time .0015 --frames 20 --execute
+```
+
+[メッシュ生成](skills/opencourant-assistant/references/mesh.md)には Gmsh の Python パッケージが必要です。三角形で閉じた STL なら単位も指定します（例 `--stl-unit mm`）。3行目は最後の0.5 mmを数値計算し、そこまでの自由落下は式から求めます。[材料の仮定と照合方法](skills/opencourant-assistant/references/drop.md)も確認してください。
+
+**ParaView での確認**には、対照と破壊ありの各フォルダーから `vtk/impact.vtk.series` を開きます。現象別の5例題で[時系列データ](skills/opencourant-assistant/references/visualization.md)を作る例は次のとおりです。
+
+```sh
+python skills/opencourant-assistant/scripts/run.py runs/coupon-input --case failure
+python skills/opencourant-assistant/scripts/visualize.py runs/coupon-input runs/coupon-fields --frames 48 --execute
+```
+
+**複数の保存点からの復旧**は現象別の5例題に対応します。次の例では4区間のうち3区間を計算し、[再利用できる保存点](skills/opencourant-assistant/references/recovery.md)を表示します。4行目は同じ並列数での続行、最後の行は元の入力を4ランクに再分割し、時刻0から計算し直す例です。
+
+```sh
+python skills/opencourant-assistant/scripts/run.py runs/rod --case bar --ranks 2
+python skills/opencourant-assistant/scripts/recovery.py runs/rod runs/saved --segments 4 --until 3 --execute
+python skills/opencourant-assistant/scripts/recovery.py runs/saved
+python skills/opencourant-assistant/scripts/recovery.py runs/saved runs/continued --execute
+python skills/opencourant-assistant/scripts/recovery.py runs/saved runs/recomputed --ranks 4 --execute
+```

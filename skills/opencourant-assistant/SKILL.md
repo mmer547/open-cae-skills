@@ -1,14 +1,21 @@
 ---
 name: opencourant-assistant
-description: OpenCourant（OpenRadioss 系）の入力点検、弾性波・接触・落下衝撃・塑性変形・延性破壊の例題、ローカル MPI、保存した計算の再開、分割数の比較と異常診断に使う。 Inspect solid decks and Starter/Engine logs, verify benchmarks and restart OpenCourant runs.
+description: OpenCourant（OpenRadioss 系）の STEP・STL 六面体メッシュ作成、入力点検、弾性波・接触・落下衝撃・塑性変形・延性破壊の解析、対照計算、ローカル MPI、複数保存点からの復旧、分割数の比較、異常診断、ParaView 用の時系列出力に使う。 Mesh a solid, verify paired impact runs, inspect logs, recover benchmarks and export VTK fields.
 license: MIT
 ---
 
 # OpenCourant Assistant
 
-Python 3.9+ の標準ライブラリを使う。以下はこのスキルのディレクトリからの例。ユーザーの作業ディレクトリから呼ぶ場合はスクリプトへの絶対パスを使う。結果は依頼言語で説明する。
+Python 3.9+ を使う。形状からメッシュを生成するときだけ、追加で Gmsh の Python パッケージが必要。以下はこのスキルのディレクトリからの例。ユーザーの作業ディレクトリから呼ぶ場合はスクリプトへの絶対パスを使う。結果は依頼言語で説明する。
 
 ## 解析の選択
+
+- 接触・塑性・破壊を同時に扱う落下試験には [対照計算の手順](references/drop.md) を読む。`python scripts/drop_test.py pair` で破壊則の有無だけを変えた2組の入力を生成する。材料は例示用。削除要素の数と位置、計算時間、分割依存性を示す。
+- STEP または STL を使う場合は [体積メッシュの生成と品質検査](references/mesh.md) に従い、単位、体積誤差、最小品質を確認してから `drop_test.py` に `--mesh path/to/mesh.json` を渡す。
+- 変形・応力・塑性ひずみ・要素の状態を調べる場合は [ParaView 用の時系列出力](references/visualization.md) を読む。最終保存時刻と Engine 終了時刻、削除通知と完全非活性化を区別する。
+- 複数区間の保存、破損からの復旧、並列数変更には [保存点の選択と再計算](references/recovery.md) を読む。下記5例題が対象。並列数を変えると元の入力から時刻0に戻って再計算する。
+
+現象別に検証する場合は `run.py` で以下の例題を選ぶ。
 
 | 目的 | `--case` | 主な照合対象 |
 | --- | --- | --- |
@@ -18,7 +25,7 @@ Python 3.9+ の標準ライブラリを使う。以下はこのスキルのデ�
 | 単軸引張と線形等方硬化 | `plastic` | 真応力、相当塑性ひずみ、仕事収支 |
 | 引張による延性破壊 | `failure` | 損傷開始、要素削除、対照試験片の応答 |
 
-接触・落下・塑性・破壊の条件、MPI の実行と比較には [各モデルの設定と判定方法](references/benchmarks.md) を読む。直列と MPI の結果が揃っていれば `python scripts/compare_mpi.py serial parallel` で時刻歴を照合できる。各モードは独立した小規模試験。落下と破壊を同時に扱う製品モデル、任意形状、き裂進展の評価には使わない。
+接触・落下・塑性・破壊の条件、MPI の実行と比較には [各モデルの設定と判定方法](references/benchmarks.md) を読む。棒の3例で直列と MPI の結果が揃っていれば `python scripts/compare_mpi.py serial parallel` で時刻歴を照合できる。各モードは独立した小規模試験。製品の破壊予測やき裂進展の評価には使わない。
 
 ## 既存の解析を調べる
 
