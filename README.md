@@ -4,6 +4,17 @@
 
 オープンソースCAEの作業を支援する、個別に導入できるAIエージェント用スキル集です。
 
+## OpenCourant で弾性波を検証する
+
+[第22弾の使い方](GUIDE.md#22-opencourant-assistant) · [スキル定義](skills/opencourant-assistant/SKILL.md) · [Windows・Linux での検証結果](VERIFICATION.md#opencourant)
+
+固定端に向かって動く弾性棒を例に、陽解法で求めた波の到達時刻・変位・エネルギーを理論値と比較します。次の2コマンドは Python 3.9 以上の標準ライブラリだけで、入力生成と模擬ログの点検を試せます。
+
+```sh
+python skills/opencourant-assistant/scripts/run.py runs/bar-input
+python skills/opencourant-assistant/scripts/inspect_out.py engine examples/opencourant.out
+```
+
 ## 計算実行 / CAE Execution Manager
 
 [第21弾の使い方とN01–N10の実装記録](EXECUTION.md) · [スキル定義](skills/cae-execution-manager/SKILL.md)
@@ -51,6 +62,7 @@ The extended suite includes reproducible solver checks for OpenFOAM 1912 and 241
 | 19 | [cae-report-generator](skills/cae-report-generator/SKILL.md) | 解析結果のJSONを出典と単位付きの技術報告書にまとめる | Generate a traceable Markdown report from one or more JSON outputs. |
 | 20 | [open-cae-orchestrator](skills/open-cae-orchestrator/SKILL.md) | STL・OpenFOAMケース・格子・収束性の点検を連携し報告書を作成 | Coordinate inspection stages, record a manifest and build a Markdown report from local results. |
 | 21 | [cae-execution-manager](skills/cae-execution-manager/SKILL.md) | 格子生成、並列計算、監視、再開、報告 | Plan, run and review supported CAE batches. |
+| 22 | [opencourant-assistant](skills/opencourant-assistant/SKILL.md) | 陽解法による弾性棒の衝撃解析と Starter・Engine 出力点検 | Generate and optionally solve an elastic bar benchmark, check wave arrival and energy, and inspect OpenCourant listings. |
 
 ## まず試す / Quick start
 
@@ -62,7 +74,7 @@ python skills/open-cae-orchestrator/scripts/run.py review --stl examples/tetrahe
 
 Open review/report.md for the report and review/manifest.json for the stage results. These synthetic data illustrate file formats. The thresholds are examples. Select project-specific acceptance criteria. Use a new directory on each run.
 
-スキルを単独で使うには必要なフォルダをそのままコピーしてください。第6・7弾は各フォルダの requirements.txt、第9弾は pvpython、第15弾は FreeCAD の Python モジュールが必要です。計算実行は信頼できる作業用コピーでのみ行います。第11・16・17・18・21弾の外部計算は --execute の明示が必要です。
+スキルを単独で使うには必要なフォルダをそのままコピーしてください。第6・7弾は各フォルダの requirements.txt、第9弾は pvpython、第15弾は FreeCAD の Python モジュールが必要です。計算実行は信頼できる作業用コピーでのみ行います。第11・16・17・18・21・22弾の外部計算は --execute の明示が必要です。
 
 ## STL Geometry Inspector · v0.2.0
 

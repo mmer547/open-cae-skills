@@ -1,0 +1,4 @@
+interface:
+  display_name: "OpenCourant Assistant"
+  short_description: "OpenCourant の衝撃解析用入力を生成し、弾性波の伝播とエネルギーを検証"
+  default_prompt: "$opencourant-assistant で弾性棒の衝撃解析例を作り、波の到達時間と照合方法を示してください。"

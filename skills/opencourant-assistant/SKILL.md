@@ -1,0 +1,48 @@
+---
+name: opencourant-assistant
+description: OpenCourant（旧 OpenRadioss 系）の弾性棒の衝撃解析例を生成・実行し、縦波の到達時刻とエネルギーを検証する。既存の Starter・Engine 出力も点検する。 Generate and verify an OpenCourant elastic bar benchmark or inspect Radioss-format Starter and Engine listings.
+license: MIT
+---
+
+# OpenCourant Assistant
+
+Python 3.9+ の標準ライブラリを使う。以下はこのスキルのディレクトリからの例。ユーザーの作業ディレクトリから呼ぶ場合はスクリプトへの絶対パスを使う。結果は依頼言語で説明する。
+
+## 既存の解析を調べる
+
+平文の .out を段階ごとに読み取る。ユーザーの入力デッキやログを変更せず、調査だけの場合はソルバーを起動しない。
+
+```sh
+python scripts/inspect_out.py starter model_0000.out
+python scripts/inspect_out.py engine model_0001.out
+```
+
+- Starter は正常終了とエラー・警告の集計、Engine は正常終了とサイクル表、総サイクル数を確認する。終了コード 1 の `review` は `issues` と該当行を調べる。エラーが出たら最初の原因を確認する。
+- Engine の時刻・刻みはモデルの時間単位。単位を入力から確認する。`max_abs_energy_error_percent` は印字された ERROR 列の絶対値の最大値。出力間隔が粗い場合は途中の変動を見落としうる。目標時刻との自動照合は最終時刻と印字間隔 1 が読める場合だけ行う。
+- `completed` はログ上の終了を示す。物理的な妥当性には、例えば接触、アワーグラス、質量増加や外力仕事の別途確認が必要。複数ランの連結ログや異なる表形式には未対応。
+
+## 弾性棒の例題を作る
+
+```sh
+python scripts/run.py bar-input --length 1 --side .01 --young 2e11 --density 8000 --speed 1 --cells 100
+```
+
+新規ディレクトリに `bar_0000.rad`（Starter）、`bar_0001.rad`（Engine）と `result.json` を作る。`generated` では理論値だけを報告する。例題の条件は SI 単位で長さと正方形断面の一辺が m、ヤング率が Pa、密度が kg/m³、初速の大きさが m/s。上の値は既定値。
+
+固定端 x=0 に向かって負の初速度を与える。断面に六面体1個、ポアソン比0、横変位を拘束した線形弾性体。軸方向分割数 N は20～2000、要素の長さと幅の比は0.1～10、初速 v と波速 c の比は0.001以下に限定する。これは小ひずみの動作確認用。一般の衝突、塑性、接触や破壊の予測には適用しない。
+
+## 実計算と比較
+
+実計算の依頼がある場合だけ、[公式配布物](https://opencourant.org/downloads/)の信頼できる展開先を `--root` または `OPENCOURANT_PATH` で指定する。直下に `exec` と `hm_cfg_files` が必要。既存ケースを渡す機能はない。
+
+```sh
+python scripts/run.py bar-run --execute --root "/path/to/OpenCourant" --tolerance 0.02
+```
+
+新規に生成した例題を倍精度・1領域・1スレッドで Starter → Engine → th_to_csv の順に処理する。各段階の上限は120秒。`failed` なら `stage`、各段階の .log と .out を確認する。失敗した段階以降の結果を推定しない。
+
+- 波速 c = √(E/ρ)、到達時刻 T = L/c。自由端の速度 VX が最初に負から正に変わる時刻を線形補間し、T と比較する。T/2 での変位 DX は −vT/2 と比較する。
+- 初期運動エネルギーは ρAL(1−1/(2N))v²/2。固定端の半要素分の集中質量は動かない。エネルギー変動は全出力時刻での |(内部＋運動エネルギー)/初期運動エネルギー−1| の最大値。
+- `barT01.csv` の計測値と理論値を区別し、`relative_errors` は比率として読む。4項目が指定許容値以内なら `within_limits`、超えた場合は `review` と `exceeded` を報告する。既定の2%はこの例題用。分割数を変えるときは他の入力を揃え、別の出力先で比較する。
+
+終了コードは 0 が生成または確認成功、1 が要確認または実行失敗、2 が引数・環境・入力ファイルのエラー。
