@@ -15,11 +15,54 @@ templates = {
     "tension": ("ccx", "calculix-assistant", "length width height force young poisson"),
     "heat": ("elmer", "elmer-fem-assistant", "length height hot cold k"),
     "airfoil": ("su2", "su2-assistant", "mesh config"),
+    "opencourant": ("opencourant", "opencourant-assistant", ""),
 }
+
+
+def courant_args(job):
+    if (
+        set(job)
+        - {"analysis", "name", "model", "parameters", "ranks", "tolerance", "halfway"}
+        or type(job.get("halfway", False)) is not bool
+        or not isinstance(job.get("model"), str)
+        or not isinstance(job.get("parameters", {}), dict)
+    ):
+        raise ValueError("expected an OpenCourant model and numeric parameters")
+    args = ["--case", job["model"]]
+    for key, value in job.get("parameters", {}).items():
+        if (
+            not key.replace("_", "").isalpha()
+            or key
+            in {"case", "ranks", "root", "tolerance", "execute", "checkpoint", "plan"}
+            or type(value) not in (int, float)
+        ):
+            raise ValueError("invalid OpenCourant parameter")
+        args.extend(["--" + key.replace("_", "-"), str(value)])
+    for key in ("ranks", "tolerance"):
+        if key in job:
+            if type(job[key]) not in (int, float):
+                raise ValueError(key)
+            args.extend(["--" + key, str(job[key])])
+    return args
 
 
 def plan(job):
     profile, skill, fields = templates[job["analysis"]]
+    if profile == "opencourant":
+        script = Path(__file__).resolve().parents[2] / skill / "scripts/run.py"
+        check = subprocess.run(
+            [sys.executable, "-B", script, "--plan", *courant_args(job)],
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        if (
+            check.returncode
+            or not check.stdout.startswith("{")
+            or json.loads(check.stdout)["status"] != "planned"
+        ):
+            raise ValueError(check.stderr.strip() or "invalid OpenCourant options")
+        return profile
     if set(job) != {"analysis", "name", *fields.split()}:
         raise ValueError("expected " + fields)
     for k in fields.split():
@@ -35,13 +78,43 @@ def plan(job):
     return profile
 
 
+def courant_restart(job, scripts, work, state, commit):
+    """Publish a reusable first segment before starting the second Engine."""
+    if "checkpoint" not in state:
+        folder = work / "half"
+        with (work / "half.log").open("x") as log:
+            subprocess.run(
+                [
+                    sys.executable,
+                    scripts / "run.py",
+                    folder,
+                    *courant_args(job),
+                    "--checkpoint",
+                    "--execute",
+                ],
+                stdout=log,
+                stderr=subprocess.STDOUT,
+                check=True,
+            )
+        raw = (folder / "result.json").read_bytes()
+        if json.loads(raw)["status"] != "checkpointed":
+            raise ValueError("missing halfway checkpoint")
+        state["checkpoint"] = work.name
+        state["checkpoint_hash"] = hashlib.sha256(raw).hexdigest()
+    else:
+        folder = work.parent / state["checkpoint"] / "half"
+    state["status"] = "checkpointed"
+    commit()
+    return [sys.executable, scripts / "resume.py", folder, work / "case"]
+
+
 def run(job, out, prefix, resume, root, save):
     profile, skill, fields = templates[job["analysis"]]
     d = out / job["name"]
     stamp = d / "state.json"
     h = hashlib.sha256(json.dumps(job, sort_keys=True).encode())
     cmd = []
-    if prefix:
+    if prefix and profile != "opencourant":
         script = prefix.resolve() / (profile + ".sh")
         h.update(script.read_bytes())
         cmd = [
@@ -60,25 +133,51 @@ def run(job, out, prefix, resume, root, save):
         previous = d / prev["attempt"] / "case"
         if prev["input"] != h.hexdigest():
             raise ValueError("changed analysis")
+        if profile == "opencourant" and "checkpoint" in prev:
+            path = d / prev["checkpoint"] / "half/result.json"
+            if hashlib.sha256(path.read_bytes()).hexdigest() != prev["checkpoint_hash"]:
+                raise ValueError("changed checkpoint record")
+        if prev["status"] == "solved" and (
+            manifest(previous, []) != prev["files"]
+            or hashlib.sha256((previous.parent / "solver.log").read_bytes()).hexdigest()
+            != prev["loghash"]
+        ):
+            raise ValueError("modified solver output")
         if prev["status"] in ["complete", "review"]:
+            if profile == "opencourant" and (
+                manifest(previous, ["result.json"]) != prev["files"]
+                or hashlib.sha256(
+                    (previous.parent / "solver.log").read_bytes()
+                ).hexdigest()
+                != prev["loghash"]
+                or manifest_reports(previous.parent) != prev["reports"]
+            ):
+                raise ValueError("modified OpenCourant result or report")
             return prev
     else:
         d.mkdir()
     work = Path(tempfile.mkdtemp(prefix="attempt-", dir=d))
-    state = dict(
-        input=h.hexdigest(), attempt=work.name, solver=profile, status="running"
-    )
+    state = {
+        "input": h.hexdigest(),
+        "attempt": work.name,
+        "solver": profile,
+        "status": "running",
+    }
+    if previous and profile == "opencourant" and "checkpoint" in prev:
+        state.update(
+            checkpoint=prev["checkpoint"], checkpoint_hash=prev["checkpoint_hash"]
+        )
     save(stamp, state)
 
     def record():
         with (out / "events.jsonl").open("a") as stream:
             print(
                 json.dumps(
-                    dict(
-                        job=job["name"],
-                        stage=state["status"],
-                        log=str(work / "solver.log"),
-                    )
+                    {
+                        "job": job["name"],
+                        "stage": state["status"],
+                        "log": str(work / "solver.log"),
+                    }
                 ),
                 file=stream,
             )
@@ -86,30 +185,46 @@ def run(job, out, prefix, resume, root, save):
     record()
     scripts = root / skill / "scripts"
     cmd.append(sys.executable)
-    if profile == "su2":
+    if (
+        profile == "opencourant"
+        and job.get("halfway")
+        and not (previous and prev["status"] == "solved")
+    ):
+
+        def commit():
+            save(stamp, state)
+            record()
+
+        cmd = courant_restart(job, scripts, work, state, commit)
+    elif profile == "su2":
         cmd.extend(
             [scripts / "verify_step.py", job["config"], job["mesh"], work / "case"]
         )
     else:
         cmd.extend([scripts / "run.py", work / "case"])
+        if profile == "opencourant":
+            cmd.extend(courant_args(job))
         for key in fields.split():
             cmd.extend(["--" + key, str(job[key])])
     if profile == "su2" and previous and (previous / "inputs").exists():
         cmd.extend(["--previous", previous])
     if previous and prev.get("status") == "solved":
-        if (
-            manifest(previous, []) != prev["files"]
-            or hashlib.sha256((previous.parent / "solver.log").read_bytes()).hexdigest()
-            != prev["loghash"]
-        ):
-            raise ValueError("modified solver output")
         shutil.copytree(previous, work / "case")
         shutil.copyfile(previous.parent / "solver.log", work / "solver.log")
     else:
         with (work / "solver.log").open("x") as log:
-            subprocess.run(
-                cmd + ["--execute"], stdout=log, stderr=subprocess.STDOUT, check=True
+            proc = subprocess.run(
+                cmd + ["--execute"], check=False, stdout=log, stderr=subprocess.STDOUT
             )
+        if proc.returncode:
+            path = work / "case/result.json"
+            if not (
+                profile == "opencourant"
+                and proc.returncode == 1
+                and path.is_file()
+                and json.loads(path.read_text()).get("status") == "review"
+            ):
+                proc.check_returncode()
     state.update(
         status="solved",
         files=manifest(work / "case", []),
@@ -118,6 +233,10 @@ def run(job, out, prefix, resume, root, save):
     save(stamp, state)
     data = json.loads((work / "solver.log").read_text().strip().splitlines()[-1])
     status = "complete"
+    if profile == "opencourant":
+        if data["status"] not in ("within_limits", "review"):
+            raise ValueError("unverified OpenCourant output")
+        status = "review" if data["status"] == "review" else "complete"
     if profile == "elmer":
         import vtk
 
@@ -162,6 +281,15 @@ def run(job, out, prefix, resume, root, save):
         check=True,
     )
     state.update(status=status)
+    if profile == "opencourant":
+        state["reports"] = manifest_reports(work)
     save(stamp, state)
     record()
     return state
+
+
+def manifest_reports(work):
+    return {
+        name: hashlib.sha256((work / name).read_bytes()).hexdigest()
+        for name in ("metrics.json", "input.json", "summary.md", "summary.html")
+    }

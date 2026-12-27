@@ -21,6 +21,24 @@ python "$m/run.py" examples/batch.json runs/cavity
 
 setup は既定で配布物一覧を表示します。--install で取得・SHA-256検査・展開を行い、環境設定を生成します。--profile で 1912、2412、ccx、elmer、su2 を個別指定できます。確認済みの導入経路はキャッシュからの展開です。run は既定でソルバー選択のみ表示し、--execute で計算します。入力や環境設定には実行可能な指示を含められるため、信頼できるものだけを使用してください。
 
+## OpenCourant
+
+Linux の実行管理機能から [OpenCourant の7ジョブ](examples/opencourant-batch.json)を扱えます。単独利用は [Windows と Linux の運用手順](skills/opencourant-assistant/references/operations.md)を参照してください。
+
+```bash
+m=skills/cae-execution-manager/scripts
+python "$m/run.py" examples/opencourant-batch.json runs/rods
+export OPENCOURANT_PATH=/path/to/OpenCourant
+python "$m/supervise.py" examples/opencourant-batch.json runs/rods --execute --seconds 300
+python "$m/run.py" examples/opencourant-batch.json runs/rods --execute --resume
+python skills/opencourant-assistant/scripts/grid.py runs/rods/coarse runs/rods/medium runs/rods/fine --report runs/rods/grid.md
+```
+
+- 最初の `run.py` は計画表示のみです。`analysis` は `opencourant`、`model` は例題名です。`parameters` には `yield_stress` などの数値を SI 単位で指定します。`ranks` と `tolerance` はジョブ直下に置きます。ランク数と物性の範囲は単独実行と同じです。
+- 配布物は別途展開し、`OPENCOURANT_PATH` に指定します。このプロファイルは `--prefix` の設定スクリプトを使用しません。MPI には OpenMPI、監視には psutil が必要です。監視しない場合は `supervise.py` の行を `python "$m/run.py" examples/opencourant-batch.json runs/rods --execute` に置き換えます。
+- `runs/rods.resources` に時間、メモリ、ディスク空き容量と観測できた出力末尾、`runs/rods/events.jsonl` に処理段階を記録します。詳細な判定は `state.json` の `attempt` が示すディレクトリの `case/result.json`、`summary.md`、`summary.html` を確認します。例題の許容値超過は `review` として報告し、バッチの終了コードは1になります。
+- `"halfway": true` の接触ジョブは前半を `half/` に保存してから後半を実行します。前半保存後の中断時に同じジョブ定義で `--execute --resume` を使うと、前半の記録、全領域、時刻歴、実行プログラムを照合し、新規の試行で後半を計算します。中間保存がない未完了ジョブは最初から再実行します。完了済みの結果とレポートはハッシュを照合して再利用します。変更が見つかった場合は元データを調べ、新しい実行先で計算し直してください。
+
 ## 計算と監視
 
 ```bash

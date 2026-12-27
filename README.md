@@ -10,6 +10,8 @@
 
 弾性棒の縦波、剛体壁との接触、重力落下衝撃、弾塑性引張、延性破壊の5例を扱います。棒の3例では単一ホストの MPI にも対応します。次のコマンドは Python 3.9 以上の標準ライブラリだけで、入力生成と模擬ログの点検を試せます。
 
+[既存デッキの点検・途中再開・分割数の比較](skills/opencourant-assistant/references/operations.md) · [一括実行と監視](EXECUTION.md#opencourant) · [OpenFOAM と共通の作業と対応範囲](VERIFICATION.md#opencourant-operations)
+
 ```sh
 python skills/opencourant-assistant/scripts/run.py runs/bar-input
 python skills/opencourant-assistant/scripts/run.py runs/drop-input --case drop --height 0.01
@@ -20,7 +22,7 @@ python skills/opencourant-assistant/scripts/inspect_out.py engine examples/openc
 
 [第21弾の使い方とN01–N10の実装記録](EXECUTION.md) · [スキル定義](skills/cae-execution-manager/SKILL.md)
 
-OpenFOAMの格子生成、並列計算、監視、再試行、再開、結果報告を連携します。CalculiX、Elmer、SU2の例題も同じ一覧に指定できます。全体を取得し、Linuxで次のコマンドを使うと計算を開始せずにソルバー選択を確認できます。
+OpenFOAMの格子生成、並列計算、監視、再試行、再開、結果報告を連携します。OpenCourant、CalculiX、Elmer、SU2の例題も同じ一覧に指定できます。全体を取得し、Linuxで次のコマンドを使うと計算を開始せずにソルバー選択を確認できます。
 
 ```bash
 python skills/cae-execution-manager/scripts/run.py examples/batch.json runs/demo

@@ -1,6 +1,6 @@
 ---
 name: opencourant-assistant
-description: OpenCourant（OpenRadioss 系）で弾性波、剛体壁接触、重力落下衝撃、弾塑性引張、延性破壊の例題を生成・検証する。棒のローカル MPI 並列計算と Starter・Engine 出力点検にも使う。 Generate and verify OpenCourant impact and material benchmarks or inspect Radioss listings.
+description: OpenCourant（OpenRadioss 系）の入力点検、弾性波・接触・落下衝撃・塑性変形・延性破壊の例題、ローカル MPI、保存した計算の再開、分割数の比較と異常診断に使う。 Inspect solid decks and Starter/Engine logs, verify benchmarks and restart OpenCourant runs.
 license: MIT
 ---
 
@@ -21,6 +21,8 @@ Python 3.9+ の標準ライブラリを使う。以下はこのスキルのデ�
 接触・落下・塑性・破壊の条件、MPI の実行と比較には [各モデルの設定と判定方法](references/benchmarks.md) を読む。直列と MPI の結果が揃っていれば `python scripts/compare_mpi.py serial parallel` で時刻歴を照合できる。各モードは独立した小規模試験。落下と破壊を同時に扱う製品モデル、任意形状、き裂進展の評価には使わない。
 
 ## 既存の解析を調べる
+
+入力の事前点検、計算途中の監視、再開、分割数の比較には [運用手順](references/operations.md) を読む。既存入力は `python scripts/case.py path/model_0000.rad` で対応する Engine デッキと照合する。既存入力の実行結果と例題の理論照合を区別する。
 
 平文の .out を段階ごとに読み取る。ユーザーの入力デッキやログを変更せず、調査だけの場合はソルバーを起動しない。
 
@@ -46,7 +48,7 @@ python scripts/run.py bar-input --length 1 --side .01 --young 2e11 --density 800
 
 ## 実計算と比較
 
-実計算の依頼がある場合だけ、[公式配布物](https://opencourant.org/downloads/)の信頼できる展開先を `--root` または `OPENCOURANT_PATH` で指定する。直下に `exec` と `hm_cfg_files` が必要。既存ケースを渡す機能はない。
+実計算の依頼がある場合だけ、[公式配布物](https://opencourant.org/downloads/)の信頼できる展開先を `--root` または `OPENCOURANT_PATH` で指定する。直下に `exec` と `hm_cfg_files` が必要。計画のみなら `python scripts/run.py --plan --case drop` で入力条件と理論値を表示できる。
 
 ```sh
 python scripts/run.py bar-run --execute --root "/path/to/OpenCourant" --tolerance 0.02

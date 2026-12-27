@@ -39,7 +39,10 @@ with open(str(a.out) + ".resources", "x" if not a.recover else "a") as trace:
                     rss += child.memory_info().rss / 2**20
                     name = child.name()
                     active.append(name)
-                    if name in (
+                    courant = name.startswith(
+                        ("starter_linux", "engine_linux", "th_to_csv_linux")
+                    )
+                    if courant or name in (
                         "ccx",
                         "ElmerSolver",
                         "SU2_CFD",
@@ -49,13 +52,21 @@ with open(str(a.out) + ".resources", "x" if not a.recover else "a") as trace:
                     ):
                         cwd = Path(child.cwd())
                         if a.out.resolve() in cwd.parents:
-                            for f in [
+                            files = [
                                 cwd / "test.sta",
                                 cwd / "history.csv",
                                 cwd / "adj.csv",
                                 cwd / (name + ".log"),
                                 cwd.parent / "solver.log",
-                            ]:
+                            ]
+                            if courant:
+                                # OpenCourant writes cycle tables to the numbered listing.
+                                files = [
+                                    *cwd.glob("*_000?.out"),
+                                    cwd / "engine.log",
+                                    cwd / "starter.log",
+                                ]
+                            for f in files:
                                 if f.is_file():
                                     with f.open("rb") as stream:
                                         stream.seek(max(0, f.stat().st_size - 512))
@@ -87,15 +98,15 @@ with open(str(a.out) + ".resources", "x" if not a.recover else "a") as trace:
             )
             print(
                 json.dumps(
-                    dict(
-                        seconds=elapsed,
-                        rss_mib=rss,
-                        free_mib=free,
-                        active=active,
-                        progress=progress,
-                        stop=reason,
-                        paused=pause.exists(),
-                    )
+                    {
+                        "seconds": elapsed,
+                        "rss_mib": rss,
+                        "free_mib": free,
+                        "active": active,
+                        "progress": progress,
+                        "stop": reason,
+                        "paused": pause.exists(),
+                    }
                 ),
                 file=trace,
                 flush=True,

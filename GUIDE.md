@@ -196,3 +196,17 @@ python skills/opencourant-assistant/scripts/compare_mpi.py runs/fall runs/fall-m
 初速を与える `contact` と、静止状態から重力を加える `drop` を使い分けます。落下の例では `runs/fall/dropT01.csv` に時刻歴が残ります。5行目で同じ高さからの落下を MPI 2ランクで実行し、最後の行で直列との時刻歴の差を調べます。比較だけならソルバーは不要です。
 
 `plastic` は単軸引張です。`failure` には破壊則を適用しない対照試験片が含まれます。`--strain` は公称ひずみ、`--failure-strain` は限界相当塑性ひずみです。既定値は動作確認用です。[各モデルの入力範囲・比較式・MPI 環境](skills/opencourant-assistant/references/benchmarks.md)を参照してください。
+
+#### 入力点検、監視と再開
+
+次の最初の2行はソルバーを起動しません。前半を保存した後は、再開前の確認と後半の実行を分けられます。実計算には `OPENCOURANT_PATH` を設定します。
+
+```sh
+python skills/opencourant-assistant/scripts/case.py runs/bar-plan/bar_0000.rad
+python skills/opencourant-assistant/scripts/inspect_out.py engine examples/opencourant.out --csv runs/cycles.csv
+python skills/opencourant-assistant/scripts/run.py runs/half --case contact --ranks 2 --checkpoint --execute
+python skills/opencourant-assistant/scripts/resume.py runs/half
+python skills/opencourant-assistant/scripts/resume.py runs/half runs/restored --execute
+```
+
+既存デッキの対応範囲、時間刻み・エネルギー誤差の警告、分割数を変えた比較は[運用手順](skills/opencourant-assistant/references/operations.md)にまとめました。[一括実行の例](EXECUTION.md#opencourant)では7件の実計算を監視し、ジョブごとの報告書を作ります。
