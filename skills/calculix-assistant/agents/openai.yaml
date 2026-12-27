@@ -1,0 +1,4 @@
+interface:
+  display_name: "CalculiX Assistant"
+  short_description: "単一要素の弾性・弾塑性引張と除荷後の残留変形を検証する"
+  default_prompt: "$calculix-assistant で弾塑性引張と除荷の入力を生成し、照合する理論値を示してください。"

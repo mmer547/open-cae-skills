@@ -114,11 +114,25 @@ python skills/freecad-parametric-designer/scripts/run.py plate.step --xyz 80 40 
 
 ### 16. [calculix-assistant](skills/calculix-assistant/SKILL.md)
 
-CalculiXの一軸引張ベンチマークを生成し変位を理論照合。 Python 3.9+ and optional ccx.
+Python 3.9以上。単一C3D8要素の一軸引張を生成します。寸法はmm、力はN、応力と弾性・硬化係数はMPaです。弾塑性例は初期降伏応力250 MPa、塑性ひずみに対する硬化係数10,000 MPaで、負荷後にゼロまで除荷します。
 
 ```sh
 python skills/calculix-assistant/scripts/run.py tension --length 100 --width 10 --height 5 --force 1000 --young 210000 --poisson .3
+python skills/calculix-assistant/scripts/run.py cycle --length 100 --width 10 --height 10 --force 30000 --young 200000 --poisson .3 --yield-stress 250 --hardening 10000
 ```
+
+既定は入力と理論値の生成です。以下はWindows PowerShellでの実計算例です。インストール先に合わせて実行ファイルを指定し、出力には新しいディレクトリ名を使います。
+
+```powershell
+$runner = 'skills/calculix-assistant/scripts/run.py'
+$ccx = 'C:\PrePoMax v2.6.0\Solver\ccx_dynamic.exe'
+$model = @('--length',100,'--width',10,'--height',10,'--force',30000,'--young',200000,'--poisson',0.3,'--yield-stress',250,'--hardening',10000)
+python $runner continuous @model --ccx $ccx --execute
+python $runner loaded @model --ccx $ccx --execute --stop-after-load
+python $runner unloaded @model --ccx $ccx --execute --restart-from loaded
+```
+
+負荷だけを計算した `loaded` の検証済み保存データから、別の出力先に除荷を再開します。入力条件、実行ファイル、保存データを変更した場合は停止します。信頼できる保存元だけを指定してください。各出力先の `history.csv` と `result.json` で全増分の判定、残留変位と相当塑性ひずみを比較します。[検証記録](VERIFICATION.md#calculix)にLinux版2.20での再開時の不一致を記載しています。
 
 ### 17. [elmer-fem-assistant](skills/elmer-fem-assistant/SKILL.md)
 

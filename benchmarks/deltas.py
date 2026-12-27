@@ -6,7 +6,14 @@ from pathlib import Path
 
 root = Path(sys.argv[1])
 refs = {
-    "ccx": ("2.20", {"u_mm": (1 / 105, 1e-5 / 105)}),
+    "ccx": (
+        "2.20",
+        {
+            "u_mm": (1 / 105, 1e-5 / 105),
+            "residual_u_mm": (0.5, 5e-6),
+            "residual_peeq": (0.005, 5e-8),
+        },
+    ),
     "elmer": ("26.2", {"center_K": (325, 1e-5)}),
     "su2": (
         "8.3.0",

@@ -13,6 +13,11 @@ from checkpoints import manifest
 
 templates = {
     "tension": ("ccx", "calculix-assistant", "length width height force young poisson"),
+    "plasticity": (
+        "ccx",
+        "calculix-assistant",
+        "length width height force young poisson yield_stress hardening",
+    ),
     "heat": ("elmer", "elmer-fem-assistant", "length height hot cold k"),
     "airfoil": ("su2", "su2-assistant", "mesh config"),
 }
@@ -26,12 +31,19 @@ def plan(job):
         if profile == "su2":
             if not Path(job[k]).is_file():
                 raise ValueError("missing " + k)
-        elif not math.isfinite(job[k]) or (
-            not -1 < job[k] < 0.5 if k == "poisson" else job[k] <= 0
+        elif (
+            type(job[k]) not in (int, float)
+            or not math.isfinite(job[k])
+            or (not -1 < job[k] < 0.5 if k == "poisson" else job[k] <= 0)
         ):
             raise ValueError(k)
     if profile == "elmer" and job["hot"] <= job["cold"]:
         raise ValueError("temperature order")
+    if job["analysis"] == "plasticity":
+        stress = job["force"] / job["width"] / job["height"]
+        plastic = (stress - job["yield_stress"]) / job["hardening"]
+        if plastic <= 0 or stress / job["young"] + plastic > 0.01:
+            raise ValueError("expected yielding and at most 1% axial strain")
     return profile
 
 
@@ -93,7 +105,7 @@ def run(job, out, prefix, resume, root, save):
     else:
         cmd.extend([scripts / "run.py", work / "case"])
         for key in fields.split():
-            cmd.extend(["--" + key, str(job[key])])
+            cmd.extend(["--" + key.replace("_", "-"), str(job[key])])
     if profile == "su2" and previous and (previous / "inputs").exists():
         cmd.extend(["--previous", previous])
     if previous and prev.get("status") == "solved":
@@ -107,9 +119,16 @@ def run(job, out, prefix, resume, root, save):
         shutil.copyfile(previous.parent / "solver.log", work / "solver.log")
     else:
         with (work / "solver.log").open("x") as log:
-            subprocess.run(
-                cmd + ["--execute"], stdout=log, stderr=subprocess.STDOUT, check=True
+            proc = subprocess.run(
+                cmd + ["--execute"], stdout=log, stderr=subprocess.STDOUT
             )
+        if profile == "ccx" and proc.returncode == 1:
+            # Only a completed numerical comparison may continue to reporting.
+            result = json.loads((work / "case/result.json").read_text())
+            if result.get("status") != "review":
+                proc.check_returncode()
+        else:
+            proc.check_returncode()
     state.update(
         status="solved",
         files=manifest(work / "case", []),
@@ -138,7 +157,8 @@ def run(job, out, prefix, resume, root, save):
         if abs(data["computed_mid_K"] - data["reference_mid_K"]) > 1e-5:
             status = "review"
     if profile == "ccx" and (
-        len(data["u_mm"]) != 4
+        data.get("status", "within_limits") != "within_limits"
+        or len(data["u_mm"]) != 4
         or not all(
             math.isclose(x, data["reference_u_mm"], rel_tol=1e-5) for x in data["u_mm"]
         )

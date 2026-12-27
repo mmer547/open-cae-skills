@@ -1,0 +1,174 @@
+"""C3D8 checks. Set CAE_CCX to a trusted executable for the optional solver test."""
+
+import csv
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+SCRIPTS = ROOT / "skills/calculix-assistant/scripts"
+sys.path.insert(0, str(SCRIPTS))
+from ccx_results import evaluate, increments, tables
+from tension import Bar
+
+ELASTIC = "--length 100 --width 10 --height 10 --force 30000 --young 200000 --poisson .3".split()
+PLASTIC = [*ELASTIC, "--yield-stress", "250", "--hardening", "10000"]
+BAR = Bar(100, 10, 10, 30000, 200000, 0.3, 250, 10000)
+
+
+def synthetic(time, u, stress, peeq):
+    return (
+        f"displacements (vx,vy,vz) for set RIGHT and time {time}\n\n"
+        + "".join(f"{n} {u} 0 0\n" for n in (2, 3, 6, 7))
+        + f"\nstresses (elem, integ.pnt.,sxx,syy,szz,sxy,sxz,syz) for set ALLVOL and time {time}\n\n"
+        + "".join(f"1 {i} {stress} 0 0 0 0 0\n" for i in range(1, 9))
+        + f"\nequivalent plastic strain (elem, integ.pnt.,pe)for set ALLVOL and time {time}\n\n"
+        + "".join(f"1 {i} {peeq}\n" for i in range(1, 9))
+        + "\n"
+    )
+
+
+class Calculix(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.d = Path(tmp.name)
+
+    def cli(self, target, *args, code=0):
+        proc = subprocess.run(
+            [sys.executable, "-B", SCRIPTS / "run.py", self.d / target, *args],
+            capture_output=True, text=True, timeout=130,
+        )
+        self.assertEqual(proc.returncode, code, proc.stdout + proc.stderr)
+        if code == 2:
+            self.assertIn("error:", proc.stderr)
+            return proc.stderr
+        data = json.loads(proc.stdout)
+        self.assertEqual(data, json.loads((self.d / target / "result.json").read_text()))
+        return data
+
+    def test_cycle_plan(self):
+        data = self.cli("cycle", *PLASTIC, "--ccx", "absent")
+        self.assertFalse(data["executed"])
+        self.assertNotIn("observed", data)
+        self.assertAlmostEqual(data["reference_u_mm"], 0.65)
+        self.assertAlmostEqual(data["reference_residual_u_mm"], 0.5)
+        self.assertAlmostEqual(data["reference_peeq"], 0.005)
+        deck = (self.d / "cycle/test.inp").read_text()
+        self.assertEqual(deck.count("*STEP,NLGEOM=NO"), 2)
+        self.assertIn("250.0,0.\n450.0,0.02", deck)
+        self.assertIn("RIGHT,1,7500.0", deck)
+        self.assertIn("RIGHT,1,0.0", deck)
+        self.assertNotIn("*RESTART", deck)
+        self.cli("cycle", *ELASTIC, code=2)
+        self.assertEqual((self.d / "cycle/test.inp").read_text(), deck)
+
+    def test_invalid_model(self):
+        for args in [
+            [*ELASTIC, "--yield-stress", "250"],
+            [*ELASTIC, "--hardening", "10000"],
+            [*ELASTIC, "--stop-after-load"],
+            [*PLASTIC, "--restart-from", "unknown"],
+            [*PLASTIC, "--hardening", "0"],
+            [*PLASTIC, "--yield-stress", "300"],
+            [*PLASTIC, "--hardening", "100"],
+            [*PLASTIC, "--width", "nan"],
+            [*PLASTIC, "--hardening", "inf"],
+        ]:
+            with self.subTest(args=args):
+                self.cli("invalid", *args, code=2)
+                self.assertFalse((self.d / "invalid").exists())
+
+    def test_history_checks_each_point_and_increment(self):
+        (self.d / "test.sta").write_text(
+            "1 1 1 2 0.50 0.50 0.50\n1 2 1 2 1 1 .50\n2 1 1 2 2 1 1\n"
+        )
+        # Perturb two points in opposite directions, leaving the mean unchanged.
+        early = synthetic(0.5, 0.075, 150, 0).replace("2 0.075", "2 0.070")
+        early = early.replace("3 0.075", "3 0.080")
+        (self.d / "test.dat").write_text(
+            early + synthetic(1, 0.65, 300, 0.005) + synthetic(2, 0.5, 0, 0.005)
+        )
+        result = evaluate(self.d, BAR, (1, 2))
+        self.assertEqual(result["status"], "review")
+        self.assertEqual(result["failed_fields"], ["u_mm"])
+        with (self.d / "history.csv").open() as f:
+            records = list(csv.DictReader(f))
+        self.assertEqual(len(records), 3)
+        self.assertAlmostEqual(float(records[0]["max_error_u_mm"]), 0.005)
+        self.assertEqual(result["observed"]["unload"]["peeq"], [0.005] * 8)
+
+    def test_unloading_lost_history(self):
+        (self.d / "test.sta").write_text("2 1 1 2 2 1 1\n")
+        (self.d / "test.dat").write_text(synthetic(2, 0.2, 0, 0.002))
+        result = evaluate(self.d, BAR, (2,))
+        self.assertEqual(result["status"], "review")
+        self.assertEqual(result["failed_fields"], ["peeq", "u_mm"])
+
+    def test_reject_incomplete_or_ambiguous_data(self):
+        text = synthetic(2, 0.5, 0, 0.005)
+        for bad in [
+            text.replace("2 0.5", "3 0.5"),
+            text.replace("1 8 0.005", ""),
+            text.replace("1 8 0.005", "1 8 NaN"),
+            text.replace("RIGHT", "LEFT"),
+            text.replace("sxx,syy", "syy,sxx"),
+        ]:
+            with self.assertRaises(ValueError):
+                list(tables(bad))
+        (self.d / "test.sta").write_text("2 1 1 2 2 1 1\n")
+        for bad in [text + text, text.replace("time 2", "time 1"), text.split("stresses")[0]]:
+            (self.d / "test.dat").write_text(bad)
+            with self.assertRaises(ValueError):
+                evaluate(self.d, BAR, (2,))
+
+    def test_cutback_and_print_precision(self):
+        sta = (
+            "2 1 1U 4 1 0 .5\n2 1 2 2 1.32812 .328125 .328125\n"
+            "2 2 1 2 2 1 .671875\n"
+        )
+        rows, retries = increments(sta, (2,))
+        self.assertEqual(retries, 1)
+        self.assertEqual(rows, [(2, 1, 1.328125), (2, 2, 2.0)])
+        for bad in [sta.splitlines()[0], "\n".join(sta.splitlines()[:2]), sta + sta]:
+            with self.assertRaises(ValueError):
+                increments(bad, (2,))
+
+    def test_restore_rejects_modified_files_before_solving(self):
+        self.cli("load", *PLASTIC, "--stop-after-load")
+        folder = self.d / "load"
+        self.assertFalse((folder / "checkpoint.json").exists())
+        self.assertIn("*RESTART,WRITE", (folder / "test.inp").read_text())
+        (folder / "test.rout").write_bytes(b"unexpected")
+        (folder / "checkpoint.json").write_text("{}")
+        restart = ["--execute", "--ccx", sys.executable, "--restart-from", folder]
+        self.assertIn("restart file or solver", self.cli("bad", *PLASTIC, *restart, code=2))
+        self.assertIn(
+            "changed load input",
+            self.cli("changed", *PLASTIC, "--force", "30100", *restart, code=2),
+        )
+        self.assertFalse((self.d / "bad").exists())
+        self.assertFalse((self.d / "changed").exists())
+
+    @unittest.skipUnless(os.getenv("CAE_CCX"), "requires CAE_CCX")
+    def test_solver_cycle_and_restart(self):
+        args = [*PLASTIC, "--execute", "--ccx", os.environ["CAE_CCX"]]
+        full = self.cli("continuous", *args)
+        self.assertEqual(full["status"], "within_limits")
+        load = self.cli("load", *args, "--stop-after-load")
+        self.assertEqual(load["observed"]["load"]["u_mm"], [0.65] * 4)
+        folder = self.d / "load"
+        resumed = self.cli("resumed", *args, "--restart-from", folder)
+        self.assertEqual(resumed["status"], "within_limits")
+        for key in ("u_mm", "peeq"):
+            self.assertEqual(
+                full["observed"]["unload"][key], resumed["observed"]["unload"][key]
+            )
+        with (folder / "test.rout").open("ab") as stream:
+            stream.write(b"x")
+        self.cli("damaged", *args, "--restart-from", folder, code=2)
+        self.assertFalse((self.d / "damaged/solver.log").exists())

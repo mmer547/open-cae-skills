@@ -60,6 +60,14 @@ class Operations(unittest.TestCase):
         self.assertEqual(
             json.loads(
                 self.run_script(
+                    manager / "run.py", root / "examples/plasticity.json", "out"
+                )
+            ),
+            dict(cycle="ccx"),
+        )
+        self.assertEqual(
+            json.loads(
+                self.run_script(
                     manager / "run.py", root / "examples/transient.json", "out"
                 )
             ),

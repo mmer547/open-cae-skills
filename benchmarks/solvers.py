@@ -103,6 +103,17 @@ elif a.profile == "ccx":
         "displacement mismatch",
     )
     result.update(data)
+    cycle = json.loads((root.parent / "examples/plasticity.json").read_text())["jobs"][0]
+    params = [
+        item
+        for key, value in cycle.items()
+        if key not in {"analysis", "name"}
+        for item in ("--" + key.replace("_", "-"), value)
+    ]
+    plastic = cli("calculix-assistant", out / "cycle", *params, "--execute")
+    require(plastic["status"] == "within_limits", "plastic loading history mismatch")
+    result["residual_u_mm"] = plastic["observed"]["unload"]["u_mm"]
+    result["residual_peeq"] = plastic["observed"]["unload"]["peeq"]
 elif a.profile == "elmer":
     import vtk
 
