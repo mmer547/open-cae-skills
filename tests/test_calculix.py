@@ -13,7 +13,9 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / "skills/calculix-assistant/scripts"
 sys.path.insert(0, str(SCRIPTS))
+from ccx_io import digest, executable, solve
 from ccx_results import evaluate, increments, tables
+from frd_to_pyvista import frames
 from restart_state import check_state
 from tension import Bar
 
@@ -178,9 +180,12 @@ class Calculix(unittest.TestCase):
             with self.assertRaises(ValueError):
                 increments(bad, (2,))
 
-    def test_el_file_only_on_continuous_run(self):
-        self.assertIn("*EL FILE\nS", BAR.deck((1, 2)))
-        resumed = BAR.deck((2,))
+    def test_restart_output_depends_on_saved_axes(self):
+        self.assertIn("*ORIENTATION,NAME=GLOBALXYZ", BAR.deck((1,)))
+        for steps in ((1, 2), (1,), (2,)):
+            self.assertIn("*EL FILE\nS", BAR.deck(steps))
+        self.assertNotIn("ORIENTATION", BAR.deck((1,), legacy=True))
+        resumed = BAR.deck((2,), legacy=True)
         self.assertNotIn("*EL FILE", resumed)
         self.assertIn("*EL PRINT,ELSET=ALLVOL\nS\nPEEQ", resumed)
         self.assertIn("*NODE FILE\nU", resumed)
@@ -200,6 +205,27 @@ class Calculix(unittest.TestCase):
         )
         self.assertFalse((self.d / "bad").exists())
         self.assertFalse((self.d / "changed").exists())
+
+    @unittest.skipUnless(os.getenv("CAE_CCX") and os.getenv("CAE_CCX_EXPECT_MISSING_STATE") != "1",
+                         "requires CAE_CCX with plastic state")
+    def test_legacy_checkpoint_uses_dat(self):
+        solver = executable(os.environ["CAE_CCX"])
+        folder = self.d / "old"
+        folder.mkdir()
+        bar = Bar(100., 10., 10., 30000., 200000., .3, 250., 10000.)
+        (folder / "test.inp").write_bytes(bar.deck((1,), legacy=True).encode("ascii"))
+        solve(folder, solver)
+        state = dict(input_sha256=digest(folder / "test.inp"),
+                     restart_sha256=digest(folder / "test.rout"), solver_sha256=digest(solver))
+        (folder / "checkpoint.json").write_text(json.dumps(state))
+        args = [*PLASTIC, "--execute", "--ccx", solver, "--restart-from", folder]
+        result = self.cli("oldresume", *args)
+        self.assertEqual(result["stress_output"], "dat")
+        self.assertEqual(result["observed"]["unload"]["u_mm"], [.5]*4)
+        self.assertNotIn("*EL FILE", (self.d / "oldresume/test.inp").read_text())
+        (folder / "test.inp").write_bytes(bar.deck((1,)).encode("ascii"))
+        self.cli("mismatch", *args, code=2)
+        self.assertFalse((self.d / "mismatch").exists())
 
     @unittest.skipUnless(os.getenv("CAE_CCX"), "requires CAE_CCX")
     def test_solver_cycle_and_restart(self):
@@ -221,6 +247,23 @@ class Calculix(unittest.TestCase):
         self.assertEqual(load["checked_state_points"], 64)
         resumed = self.cli("resumed", *args, "--restart-from", folder)
         self.assertEqual(resumed["status"], "within_limits")
+        self.assertEqual(resumed["stress_output"], "dat+frd")
+
+        def stresses(name):
+            with (self.d / name / "test.frd").open() as stream:
+                return [(meta["value"], values["STRESS"]) for _, _, meta, values in frames(stream)]
+
+        reference = stresses("continuous")
+        joined = stresses("load") + stresses("resumed")
+        self.assertEqual(len(joined), 20)
+        self.assertEqual(len(reference), len(joined))
+        for (t, actual), (expected_t, expected) in zip(joined, reference):
+            self.assertEqual(t, expected_t)
+            self.assertEqual(len(actual), 36)
+            for a, b in zip(actual, expected):
+                for x, y in zip(a, b):
+                    self.assertAlmostEqual(x, y, delta=1e-6)
+                self.assertAlmostEqual(a[0], 300 * min(t, 2 - t), delta=.02)
         for key in ("u_mm", "peeq"):
             self.assertEqual(
                 full["observed"]["unload"][key], resumed["observed"]["unload"][key]

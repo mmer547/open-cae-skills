@@ -88,7 +88,7 @@ class Bar:
             values["peeq"] = plastic
         return values
 
-    def model(self):
+    def model(self, oriented=False):
         mesh, _ = axial_mesh(self.length, self.width, self.height, self.elements)
         material = f"*ELASTIC\n{self.young},{self.poisson}\n"
         if self.plastic:
@@ -96,39 +96,46 @@ class Bar:
                 "*PLASTIC,HARDENING=ISOTROPIC\n"
                 f"{self.yield_stress},0.\n{self.yield_stress + 0.02 * self.hardening},0.02\n"
             )
+        # Allocate the material orientation table before writing a restart.
+        # These axes coincide with the global axes of this isotropic bar.
+        section = "*SOLID SECTION,ELSET=ALLVOL,MATERIAL=MAT"
+        if oriented:
+            material += "*ORIENTATION,NAME=GLOBALXYZ\n1.,0.,0.,0.,1.,0.\n"
+            section += ",ORIENTATION=GLOBALXYZ"
         return f"""*HEADING
 Uniaxial test
 {mesh}
 *MATERIAL,NAME=MAT
-{material}*SOLID SECTION,ELSET=ALLVOL,MATERIAL=MAT
+{material}{section}
 *BOUNDARY
 LEFT,1,1
 BASEY,2,2
 BASEZ,3,3
 """
 
-    def step(self, force, save=False, resume=False):
+    def step(self, force, save=False, legacy=False):
         control = (
             "*STEP,NLGEOM=NO\n*STATIC\n0.1,1.,1.e-6,0.1"
             if self.plastic
             else "*STEP\n*STATIC"
         )
-        # Keep the existing load checkpoint digest. Enabling *EL FILE on
-        # resume crashes Linux 2.22 here. The full *EL PRINT remains in DAT.
-        output = "*RESTART,WRITE,FREQUENCY=1\n" if save else "*NODE FILE\nU\n"
-        if not save and not resume:
+        global_axes = ",GLOBAL=YES" if self.plastic and not legacy else ""
+        output = "" if legacy and save else "*NODE FILE\nU\n"
+        if not legacy:
             output += "*EL FILE\nS\n"
+        if save:
+            output += "*RESTART,WRITE,FREQUENCY=1\n"
         return (
             f"{control}\n*CLOAD\nRIGHT,1,{force / 4}\n"
-            "*NODE PRINT,NSET=RIGHT\nU\n*EL PRINT,ELSET=ALLVOL\nS\n"
+            f"*NODE PRINT,NSET=RIGHT\nU\n*EL PRINT,ELSET=ALLVOL{global_axes}\nS\n"
             + ("PEEQ\n" if self.plastic else "")
             + output
             + "*END STEP\n"
         )
 
-    def deck(self, steps):
+    def deck(self, steps, *, legacy=False):
         if steps == (2,):
-            return "*RESTART,READ,STEP=1\n" + self.step(0.0, resume=True)
+            return "*RESTART,READ,STEP=1\n" + self.step(0.0, legacy=legacy)
         save = self.plastic and steps == (1,)
-        deck = self.model() + self.step(self.force, save)
+        deck = self.model(oriented=save and not legacy) + self.step(self.force, save, legacy)
         return deck + (self.step(0.0) if 2 in steps else "")

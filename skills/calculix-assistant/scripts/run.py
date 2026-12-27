@@ -12,10 +12,10 @@ from restart_state import check_state
 from tension import Bar
 
 
-def checkpoint(folder, bar, solver):
+def checkpoint(folder, bar, solver, *, legacy=False):
     deck = folder / "test.inp"
     state = folder / "test.rout"
-    if deck.read_bytes() != bar.deck((1,)).encode("ascii"):
+    if deck.read_bytes() != bar.deck((1,), legacy=legacy).encode("ascii"):
         raise ValueError("changed load input or parameters")
     if not state.stat().st_size:
         raise ValueError("empty restart file")
@@ -28,7 +28,9 @@ def checkpoint(folder, bar, solver):
 
 def restore(source, out, bar, solver):
     saved = json.loads((source / "checkpoint.json").read_text(encoding="utf8"))
-    if saved != checkpoint(source, bar, solver):
+    # Select the compatibility path only for the exact old generated deck.
+    legacy = (source / "test.inp").read_bytes() == bar.deck((1,), legacy=True).encode("ascii")
+    if saved != checkpoint(source, bar, solver, legacy=legacy):
         raise ValueError("restart file or solver differs from checked load step")
     check_state(source / "test.rout", bar)
     out.mkdir()
@@ -36,6 +38,7 @@ def restore(source, out, bar, solver):
     shutil.copyfile(source / "test.rout", target)
     if digest(target) != saved["restart_sha256"]:
         raise ValueError("restart copy mismatch")
+    return legacy
 
 
 def run(args, bar):
@@ -49,16 +52,18 @@ def run(args, bar):
     solver = executable(args.ccx) if args.execute else None
 
     out = args.out
+    legacy = False
     if args.restart_from:
-        restore(args.restart_from, out, bar, solver)
+        legacy = restore(args.restart_from, out, bar, solver)
     else:
         out.mkdir()
-    (out / "test.inp").write_bytes(bar.deck(steps).encode("ascii"))
+    (out / "test.inp").write_bytes(bar.deck(steps, legacy=legacy).encode("ascii"))
     peak = bar.reference(1.0)
     result = dict(
         executed=args.execute,
         elements=bar.elements,
         status="generated",
+        stress_output="dat" if legacy else "dat+frd",
         steps=steps,
         reference_stress_MPa=peak["sxx_MPa"],
         reference_u_mm=peak["u_mm"],
