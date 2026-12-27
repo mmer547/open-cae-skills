@@ -63,7 +63,7 @@ def main():
                 path,
                 info,
                 result["engine"],
-                ("INTERNAL ENERGY", "KINETIC ENERGY", "MASS"),
+                ("INTERNAL ENERGY", "KINETIC ENERGY", "MASS", "TIME STEP"),
                 [],
             )
             result["samples"] = sum(1 for _ in rows)

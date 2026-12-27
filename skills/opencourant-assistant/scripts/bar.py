@@ -49,10 +49,10 @@ def header(name):
     return f"#RADIOSS STARTER\n/BEGIN\n{name}\n{ints(2023, 0)}\n{units}\n{units}\n"
 
 
-def solid():
+def solid(formulation=24):
     return f"""/PROP/SOLID/1
 Hexahedra
-{ints(24, 0, 0, 0, 0, 0, 0, 0)}{reals(0)}
+{ints(formulation, 0, 0, 0, 0, 0, 0, 0)}{reals(0)}
 {reals(0, 0, 0, 0, 0)}
 {reals(0, 0, 0, 0, 0)}
 """

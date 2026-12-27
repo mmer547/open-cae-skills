@@ -124,6 +124,15 @@ def inspect(path, stage, *, writer=None, live=False, limits=None):
             if re.match(r"CYCLE\s+TIME\s+TIME-STEP\b", line):
                 table = "ERROR" in line and "I-ENERGY" in line
                 continue
+            if re.fullmatch(r"ANIMATION FILE:\s+\S+\s+WRITTEN", line):
+                result["animation_frames"] = result.get("animation_frames", 0) + 1
+                continue
+            # The last cycle can follow a restart notice without a new header.
+            if table and (
+                not line.strip("-")
+                or re.fullmatch(r"RESTART FILES:\s+\S+ WRITTEN", line)
+            ):
+                continue
             if not table or not line or not line[0].isdigit():
                 table = False
                 continue
