@@ -119,20 +119,27 @@ def measure(path, ref, inputs, engine):
         ("PLASTIC WORK", "INTERNAL ENERGY", "KINETIC ENERGY", "EXTERNAL WORK"),
         groups,
     )
-    onset = None
+    onset = deactivated = stress_zero = None
+    last_active = 1
     previous = peak_residual = 0
     for t, work, internal, kinetic, external, extension, *channels in rows:
         # Native output order is OFF, SX, PLAS. The control stays active.
         active, sx, strain = channels[:3]
         intact, stress, plastic = channels[-3:]
-        if intact != 1 or plastic < previous or not 0 <= active <= 1:
+        if intact != 1 or plastic < previous or not 0 <= active <= last_active:
             raise ValueError("unexpected deletion or invalid plastic history")
+        last_active = active
         previous = plastic
         peak_residual = max(peak_residual, abs(internal + kinetic - external))
         if t == 0 and (active != 1 or strain != 0 or extension != 0):
             raise ValueError("unexpected initial state for tension")
         if onset is None and active < 1:
             onset = (t, strain)
+        if active == 0:
+            if deactivated is None:
+                deactivated = t
+            if sx == 0 and stress_zero is None:
+                stress_zero = t
     if work <= 0 or external <= 0 or plastic <= 0 or stress <= 0:
         raise ValueError("missing tensile response or plastic work")
     observed = {
@@ -153,7 +160,11 @@ def measure(path, ref, inputs, engine):
                 "missing coupon deletion, zero stress or matching Engine event"
             )
         observed.update(
-            failure_s=onset[0], failure_strain=onset[1], failed_stress_Pa=sx
+            failure_s=onset[0],
+            failure_strain=onset[1],
+            deactivated_s=deactivated,
+            stress_zero_s=stress_zero,
+            failed_stress_Pa=sx,
         )
     errors = relative_errors(observed, ref)
     # The first increment has nearly zero input work. Normalize the largest

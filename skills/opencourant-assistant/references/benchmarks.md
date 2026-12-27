@@ -26,7 +26,8 @@ python scripts/run.py rupture --case failure --strain .02 --failure-strain .01
 一辺0.01 m の六面体1個を横収縮可能な状態で一定速度で引っ張る。E = 200 GPa、ρ = 7800 kg/m³、ポアソン比0.3が既定。`/MAT/LAW2` の速度依存と温度依存を無効にし、硬化指数を1とする。入力は公称ひずみ e、初期降伏応力 Y、等方硬化係数 H。静的な単軸近似による相当塑性ひずみ p = (ln(1+e) − Y/E)/(1+H/E)、真応力 σ = Y + Hp と照合する。
 
 - `plastic` は塑性仕事が正で要素が有効なことを確認する。完全塑性の例は `--hardening 0`。
-- `failure` は独立した同寸法の対照片を追加する。要素1だけに `/FAIL/JOHNSON` を指定し、D₁ を限界塑性ひずみ、D₂～D₅ を0、Ifail_so を1とする。`failure_s` は OFF が初めて1を下回った標本の時刻。理論時間は p = D₁ から公称ひずみを逆算して求める。完全削除時刻とは区別する。Engine の削除通知が要素1の1件だけで、最終 OFF と応力が0、要素2が有効なことも確認する。
+- `failure` は独立した同寸法の対照片を追加する。要素1だけに `/FAIL/JOHNSON` を指定し、D₁ を限界塑性ひずみ、D₂～D₅ を0、Ifail_so を1とする。Engine の削除通知が要素1の1件だけで、最終 OFF と応力が0、要素2が有効なことも確認する。
+- `failure_s` は OFF が初めて1を下回った標本の時刻。p = D₁ から公称ひずみを逆算した理論時間と比較する。`deactivated_s` は OFF が初めて0になった時刻、`stress_zero_s` は OFF と軸応力が初めて同時に0になった時刻。後二つは時刻歴からの観測値で、理論照合には含めない。
 - `failure` の `axial_stress_Pa` と `plastic_strain` は対照片の最終値。`total_plastic_work_J` はモデル全体の値。`work_balance` は全出力時刻での |内部エネルギー＋運動エネルギー−外力仕事| の最大値を最終外力仕事で割る。印字された各サイクルの ERROR とは正規化が異なる。
 - e は0.005～0.05、Y/E は0.0005～0.005、H/E は0～0.05。予測 p は0.003以上、D₁ は0.002以上かつ p の85%以下。材料定数は検証用の仮定であり、実材の限界ひずみを示さない。
 
@@ -35,8 +36,13 @@ python scripts/run.py rupture --case failure --strain .02 --failure-strain .01
 ```sh
 python scripts/run.py serial --case contact --execute --root "/path/to/OpenCourant"
 python scripts/run.py parallel --case contact --ranks 2 --execute --root "/path/to/OpenCourant"
+python scripts/compare_mpi.py serial parallel
 ```
 
 `bar`、`contact`、`drop` で利用できる。ランク数はローカル資源と要素数の範囲内で選ぶ。1なら SMP、2以上なら Starter の分割数と MPI プロセス数を揃える。Windows は配布物の Intel MPI を `-localonly` で、Linux は PATH または `/opt/openmpi/bin` の OpenMPI を `--host localhost:N` で起動する。管理者サービスや複数ノードは使用しない。
 
-同じ入力で直列・並列を比較する依頼の場合は別ディレクトリで両方実行する。全領域の再開ファイルと Engine の `domains`、`processes` は自動確認される。両者の正常終了、`cycles`、`observed` の各値を比較する。ローカルの小規模例題は数値一致の検査用であり、並列性能の指標にはしない。
+同じ入力で直列・並列を比較する依頼の場合は別ディレクトリで両方実行する。全領域の再開ファイルと Engine の `domains`、`processes` は実行時に確認される。
+
+`compare_mpi.py` は両方が `within_limits` の場合に利用する。入力デッキ、実行条件、サイクル数、`observed` と全標本の時刻・内部エネルギー・運動エネルギー・軸方向運動量・変位・速度を比較する。接触と落下では壁の力積も含める。数値比較は相対許容差 10⁻⁵、絶対許容差 10⁻¹²。補間はしない。
+
+一致は `matched`、差があれば `review`。各列の最大絶対差は `max_abs_difference`、最初の不一致の直列側時刻は `first_mismatch_s` にある。異なる入力、標本数の違い、壊れたファイルなどで照合できない場合は終了コード2。小規模例題の結果は並列性能の指標にはしない。

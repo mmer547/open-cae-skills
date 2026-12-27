@@ -65,9 +65,9 @@
 
 ### MPI と再現手順
 
-棒の3例は1領域の SMP と2ランクの MPI を比較します。Starter の全分割ファイル、Engine の領域数とプロセス数、両実行の正常終了とサイクル数の一致を確認し、`observed` の各値を相対許容差 10⁻⁵、絶対許容差 10⁻¹² で照合します。各プロセスは1スレッドです。
+棒の3例は1領域の SMP と2ランクの MPI を比較します。Starter の全分割ファイル、Engine の領域数とプロセス数、両実行の正常終了とサイクル数の一致を確認します。[比較スクリプト](skills/opencourant-assistant/scripts/compare_mpi.py)で `observed` の各値と、全標本の時刻・内部エネルギー・運動エネルギー・軸方向運動量・変位・速度、接触と落下では壁の力積も照合します。相対許容差は 10⁻⁵、絶対許容差は 10⁻¹²、各プロセスは1スレッドです。
 
-Windows の同梱 Intel MPI と WSL の OpenMPI 4.1.4 で、3例とも直列との比較に合格しました。Windows の落下例では4ランクでも直列・2ランクと同じ5579サイクルで正常終了し、すべての `observed` 値が出力精度内で一致しました。[公式の実行手順](https://github.com/OpenCourant/OpenCourant/blob/main/INSTALL.md)も参照してください。
+Windows の同梱 Intel MPI と WSL の OpenMPI 4.1.4 で、3例とも直列との比較に合格しました。Windows では弾性波176標本、接触421標本、落下5579標本で比較対象の全列の最大絶対差が CSV 出力精度で0でした。落下例では4ランクでも同じ結果を確認しました。[公式の実行手順](https://github.com/OpenCourant/OpenCourant/blob/main/INSTALL.md)も参照してください。
 
 テストはリポジトリ直下で実行します。`OPENCOURANT_TEST_ROOT` に上記の展開先を設定すると実計算も含みます。さらに `OPENCOURANT_TEST_MPI=1` を設定すると直列・MPI 比較も有効になります。未設定時はソルバーを起動せず、合成データで異常終了、時刻歴の欠損、未反発、削除要素の取り違え、分割の欠落、ランク数の不一致などを確認します。
 
@@ -75,7 +75,7 @@ Windows の同梱 Intel MPI と WSL の OpenMPI 4.1.4 で、3例とも直列と�
 python -B -m unittest discover -s tests -p test_opencourant.py -v
 ```
 
-上の実計算・MPI を両方有効にして Windows と WSL で各20件が合格しました。WSL のリポジトリ全体では66件中51件が合格し、外部ツール・追加ライブラリを使う15件はスキップしました。
+実計算と MPI 比較を両方有効にして、Windows と WSL で OpenCourant のテスト各21件がすべて合格しました。WSL のリポジトリ全体では78件中62件が合格し、他のスキルで外部ツール・追加ライブラリを使う16件はスキップしました。
 
 ## Reproduction
 

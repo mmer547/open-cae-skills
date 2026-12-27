@@ -307,16 +307,59 @@ class OpenCourant(unittest.TestCase):
                 {"last_step": 0.1, "deleted_solids": 1, "first_deleted_solid": deleted},
             )
 
-        self.assertEqual(check(text, 1)[0]["failure_s"], 1)
+        observed = check(text, 1)[0]
+        self.assertEqual(observed["failure_s"], 1)
+        self.assertEqual(observed["deactivated_s"], 2)
+        self.assertEqual(observed["stress_zero_s"], 2)
         with self.assertRaises(ValueError):
             check(text, 2)
         for bad in (
             text.replace(".2,0,0", ".2,1,0"),
             text.replace(".01,1,3", ".01,0,3"),
             text.replace(".2,0,0", ".2,0,3"),
+            text.replace("2,2,3,0", "1.5,2,3,0,3,.15,1,0,.01,1,3,.02\n2,2,3,0"),
         ):
             with self.assertRaises(ValueError):
                 check(bad, 1)
+
+    def test_mpi_comparison_checks_interior_samples_and_inputs(self):
+        header = "time,INTERNAL ENERGY,KINETIC ENERGY,X-MOMENTUM,Free end 404 tip var 4,Free end 404 tip var 5"
+        rows = header + "\n0,0,.4,-.8,0,-1\n1,.2,.2,0,-1,0\n2,0,.4,.8,0,1\n"
+        for folder, ranks in (("serial", 1), ("mpi", 2)):
+            case = self.work / folder
+            case.mkdir()
+            result = {
+                "case": "bar",
+                "ranks": ranks,
+                "status": "within_limits",
+                "inputs_si": {"cells": 100},
+                "reference": {"arrival_s": 1, "end_s": 2},
+                "engine": {
+                    "status": "completed",
+                    "domains": ranks,
+                    "processes": ranks,
+                    "cycles": 3,
+                    "last_step": 1,
+                },
+                "observed": {"arrival_s": 1},
+            }
+            (case / "result.json").write_text(json.dumps(result))
+            (case / "bar_0000.rad").write_text("model")
+            (case / "bar_0001.rad").write_text("controls")
+            (case / "barT01.csv").write_text(rows)
+
+        def compare(code):
+            return self.cli("serial", "mpi", script="compare_mpi.py", code=code)
+
+        self.assertEqual(compare(0)["samples"], 3)
+        (case / "barT01.csv").write_text(rows.replace("1,.2,.2", "1,.3,.2"))
+        self.assertEqual(compare(1)["first_mismatch_s"], {"internal_J": 1})
+        (case / "barT01.csv").write_text(rows.split("2,0,.4")[0])
+        compare(2)
+        (case / "barT01.csv").write_text(rows)
+        (case / "bar_0001.rad").write_text("different end time")
+        compare(2)
+        self.cli("mpi", "serial", script="compare_mpi.py", code=2)
 
     def test_mpi_requires_complete_restarts_and_confirmed_ranks(self):
         result = {"ranks": 2, "reference": {"end_s": 0.0003}}
@@ -385,6 +428,9 @@ class OpenCourant(unittest.TestCase):
         plastic, failure = self.real("plastic"), self.real("failure")
         self.assertEqual(failure["engine"]["deleted_solids"], 1)
         self.assertEqual(failure["observed"]["failed_stress_Pa"], 0)
+        times = failure["observed"]
+        self.assertLess(times["failure_s"], times["deactivated_s"])
+        self.assertLessEqual(times["deactivated_s"], times["stress_zero_s"])
         self.assertLess(failure["relative_errors"]["failure_s"], 0.01)
         for key in ("axial_stress_Pa", "plastic_strain"):
             self.assertAlmostEqual(
@@ -399,6 +445,9 @@ class OpenCourant(unittest.TestCase):
         for case in ("bar", "contact", "drop"):
             with self.subTest(case=case):
                 serial, mpi = self.real(case), self.real(case, 2)
+                comparison = self.cli(f"{case}-1", f"{case}-2", script="compare_mpi.py")
+                self.assertEqual(comparison["status"], "matched")
+                self.assertGreater(comparison["samples"], 100)
                 self.assertEqual(serial["engine"]["cycles"], mpi["engine"]["cycles"])
                 for key, value in serial["observed"].items():
                     self.assertTrue(

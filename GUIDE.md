@@ -182,7 +182,7 @@ python skills/cae-report-generator/scripts/run.py runs/bar-100/report.md runs/ba
 
 #### 接触、落下、塑性、破壊と MPI
 
-次の各行は独立した実計算です。`OPENCOURANT_PATH` を展開先に設定するか、各行に `--root` を追加してください。入力だけを確認するときは `--execute` を外します。
+最初の5行は独立した実計算です。`OPENCOURANT_PATH` を展開先に設定するか、各 `run.py` に `--root` を追加してください。入力だけを確認するときは `--execute` を外し、最後の比較を省きます。
 
 ```sh
 python skills/opencourant-assistant/scripts/run.py runs/wall --case contact --speed 1 --execute
@@ -190,8 +190,9 @@ python skills/opencourant-assistant/scripts/run.py runs/fall --case drop --heigh
 python skills/opencourant-assistant/scripts/run.py runs/tension --case plastic --strain .02 --execute
 python skills/opencourant-assistant/scripts/run.py runs/rupture --case failure --strain .02 --failure-strain .01 --execute
 python skills/opencourant-assistant/scripts/run.py runs/fall-mpi --case drop --height 0.01 --ranks 2 --execute
+python skills/opencourant-assistant/scripts/compare_mpi.py runs/fall runs/fall-mpi
 ```
 
-初速を与える `contact` と、静止状態から重力を加える `drop` を使い分けます。落下の例では `runs/fall/dropT01.csv` に時刻歴が残ります。最後の行は同じ高さで MPI 2ランクを使います。直列と並列の `result.json` で、領域数とプロセス数、サイクル数、接触時刻、衝突直前速度、壁の力積を比較できます。
+初速を与える `contact` と、静止状態から重力を加える `drop` を使い分けます。落下の例では `runs/fall/dropT01.csv` に時刻歴が残ります。5行目で同じ高さからの落下を MPI 2ランクで実行し、最後の行で直列との時刻歴の差を調べます。比較だけならソルバーは不要です。
 
 `plastic` は単軸引張です。`failure` には破壊則を適用しない対照試験片が含まれます。`--strain` は公称ひずみ、`--failure-strain` は限界相当塑性ひずみです。既定値は動作確認用です。[各モデルの入力範囲・比較式・MPI 環境](skills/opencourant-assistant/references/benchmarks.md)を参照してください。
