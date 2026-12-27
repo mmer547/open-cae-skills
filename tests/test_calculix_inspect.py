@@ -17,6 +17,18 @@ MESH = """*Node, nset=N
 1,1,2,
 3,4
 """
+BRICK = """*NODE,NSET=N
+1,0,0,0
+2,1,0,0
+3,1,1,0
+4,0,1,0
+5,0,0,1
+6,1,0,1
+7,1,1,1
+8,0,1,1
+*ELEMENT,TYPE=C3D8,ELSET=V
+15,1,2,3,4,5,6,7,8
+"""
 INP = """** sample
 *include, input=mesh.inc
 *NSET,NSET=A,GENERATE
@@ -67,6 +79,97 @@ class InputDiagnostics(unittest.TestCase):
                          "undefined_material", "unclosed_step", "invalid_data", "undefined_nset"}
                         .issubset(self.codes()))
 
+    def test_tetrahedron_volume_and_element_location(self):
+        for height, sign in (("0", "zero"), ("-1", "negative")):
+            with self.subTest(height=height):
+                self.mesh.write_text(MESH.replace("4,0,0,1", f"4,.25,.25,{height}"))
+                result = inspect(self.main)
+                self.assertEqual(result["status"], "invalid")
+                issue, = result["issues"]
+                self.assertEqual(issue["code"], "nonpositive_volume")
+                self.assertEqual((issue["file"], issue["line"]), ("mesh.inc", 7))
+                self.assertIn(sign, issue["detail"])
+                self.assertIn("element 1", issue["detail"])
+
+    def test_quadratic_tetrahedron_only_warns_about_corners(self):
+        midsides = "5,.5,0,0\n6,.5,.5,0\n7,0,.5,0\n8,0,0,.5\n9,.5,0,.5\n10,0,.5,.5\n"
+        mesh = (MESH.replace("*Element", midsides + "*Element").replace("C3D4", "C3D10")
+                .replace("3,4\n", "3,4,5,6,7,8,9,10\n"))
+        self.mesh.write_text(mesh)
+        self.assertEqual(self.codes(), set())
+        self.mesh.write_text(mesh.replace("4,0,0,1", "4,0,0,-1"))
+        result = inspect(self.main)
+        self.assertEqual(result["status"], "review")
+        issue, = result["issues"]
+        self.assertEqual(issue["code"], "nonpositive_volume")
+        self.assertIn("corner approximation", issue["detail"])
+
+    def test_local_brick_inversion_with_positive_center_jacobian(self):
+        for kind in ("C3D8", "C3D8I", "C3D8R"):
+            with self.subTest(kind=kind):
+                mesh = BRICK.replace("C3D8", kind)
+                self.mesh.write_text(mesh)
+                self.assertEqual(self.codes(), set())
+                # The top face height is 1 - 2*x*y, still positive at the center.
+                self.mesh.write_text(mesh.replace("7,1,1,1", "7,1,1,-1"))
+                result = inspect(self.main)
+                self.assertEqual(result["status"], "invalid")
+                issue, = result["issues"]
+                self.assertEqual(issue["code"], "nonpositive_jacobian")
+                self.assertIn(f"{kind} element 15", issue["detail"])
+
+    def test_scaled_and_deferred_coordinates(self):
+        nodes, elements = MESH.split("*Element")
+        for size in ("1D-120", "1D120"):
+            xyz = nodes.replace("2,1,", f"2,{size},").replace("3,0,1,", f"3,0,{size},")
+            self.mesh.write_text("*Element" + elements + xyz.replace("4,0,0,1", f"4,0,0,{size}"))
+            self.assertEqual(self.codes(), set())
+        self.mesh.write_text("*Element" + elements + nodes.replace("4,0,0,1", "4,0,0,-1"))
+        self.assertEqual(self.codes(), {"nonpositive_volume"})
+
+    def test_skip_geometry_with_uncertain_coordinates(self):
+        inverted = MESH.replace("4,0,0,1", "4,0,0,-1")
+        for mesh in (inverted.replace("*Node", "*Node,SYSTEM=C"), "*SYSTEM\n0,0,0\n" + inverted):
+            self.mesh.write_text(mesh)
+            self.assertEqual(self.codes(), {"unsupported_coordinates"})
+        self.mesh.write_text(inverted.replace("4,0,0,-1", "4,0,0,-1\n4,0,0,-2"))
+        self.assertEqual(self.codes(), {"duplicate_node"})
+        self.mesh.write_text(inverted.replace("3,4", "3,9"))
+        self.assertEqual(self.codes(), {"undefined_node"})
+
+    def test_solid_section_membership(self):
+        mesh = MESH + """*ELEMENT,TYPE=C3D4
+2,1,2,3,4
+3,1,2,3,4
+4,1,2,3,4
+*ELSET,ELSET=EVEN,GENERATE
+2,4,2
+*ELSET,ELSET=Part
+v,even
+*ELSET,ELSET=ALL
+part
+"""
+        self.main.write_text(INP.replace("ELSET=V", "ELSET=all"))
+        self.mesh.write_text(mesh + "*ELSET,ELSET=ALL\n3\n")
+        self.assertEqual(self.codes(), set())
+        # Reopening the child later does not retroactively add 3 to ALL.
+        self.mesh.write_text(mesh + "*ELSET,ELSET=Part\n3\n")
+        issue, = inspect(self.main)["issues"]
+        self.assertEqual(issue["code"], "unassigned_solid")
+        self.assertEqual((issue["file"], issue["line"]), ("mesh.inc", 11))
+        self.assertIn("element 3", issue["detail"])
+        self.main.write_text(INP.replace("ELSET=V", "ELSET=ALL") +
+                             "*SOLID SECTION,ELSET=Part,MATERIAL=M\n")
+        self.assertEqual(self.codes(), set())
+
+    def test_incomplete_section_membership_does_not_claim_missing_assignments(self):
+        self.main.write_text(INP.replace("ELSET=V", "ELSET=A"))
+        for extra, code in (("A,GENERATE\n1,9999999999", "range_limit"),
+                            ("A,INPUT=external.inc", "external_input"),
+                            ("A\nMISSING", "undefined_elset")):
+            self.mesh.write_text(MESH + "*ELSET,ELSET=" + extra + "\n")
+            self.assertEqual(self.codes(), {code})
+
     def test_limits_and_unknowns(self):
         for name in ("../a.inp", "/tmp/a.inp", r"C:\part.inp", r"\\server\test", "part.inp", "missing"):
             self.main.write_text("*INCLUDE,INPUT=" + name)
@@ -106,3 +209,10 @@ class InputDiagnostics(unittest.TestCase):
         self.main.write_text(INP.replace("*STEP", initial.replace("20,", "2,") + "*STEP")
                              .replace("*STATIC", "*STATIC\noops,1"))
         self.assertEqual(self.codes(), {"undefined_element", "invalid_data"})
+
+    def test_material_axes_reference(self):
+        deck = INP.replace("MATERIAL=M", "MATERIAL=M,ORIENTATION=xyz")
+        self.main.write_text(deck)
+        self.assertEqual(self.codes(), {"undefined_orientation"})
+        self.main.write_text(deck.replace("*SOLID", "*ORIENTATION,NAME=XYZ\n1,0,0,0,1,0\n*SOLID"))
+        self.assertFalse(self.codes())

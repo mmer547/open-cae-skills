@@ -8,7 +8,14 @@ import tempfile
 from ccx_results import number
 
 # FRD solid type -> (number of nodes, VTK cell type)
-SOLIDS = {1: (8, 12), 3: (4, 10)}
+SOLIDS = {
+    1: (8, 12),   # C3D8
+    2: (6, 13),   # C3D6
+    3: (4, 10),   # C3D4
+    4: (20, 25),  # C3D20 / C3D20R
+    5: (15, 26),  # C3D15
+    6: (10, 24),  # C3D10
+}
 KINDS = {0: "static", 1: "dynamic", 2: "frequency", 4: "buckling"}
 VECTORS = {"DISP": "D", "VELO": "V", "FORC": "F"}
 SCALARS = {"ERROR": "STR(%)", "PE": "PE", "NDTEMP": "T"}
@@ -50,14 +57,24 @@ def elements(lines, size, points):
         elem, kind = int(line[3:13]), int(line[13:18])
         if kind not in SOLIDS:
             raise ValueError(f"unsupported FRD element type {kind}")
-        row = next(lines, "")
-        if not row.startswith(" -2"):
-            raise ValueError("missing element connectivity")
-        ids = fixed(row[3:].rstrip(), 10, int)
         count, vtk_type = SOLIDS[kind]
-        if (elem in cells or elem <= 0 or len(ids) != count or len(set(ids)) != count
+        ids = []
+        # Each -2 record holds up to ten IDs, ten columns per ID.
+        for start in range(0, count, 10):
+            row = next(lines, "").rstrip()
+            expected = min(10, count - start)
+            if not row.startswith(" -2") or len(row) != 3 + 10 * expected:
+                raise ValueError(f"invalid connectivity for element {elem}")
+            ids.extend(fixed(row[3:], 10, int))
+        if (elem in cells or elem <= 0 or len(set(ids)) != count
                 or any(i not in points for i in ids)):
             raise ValueError(f"invalid element {elem}")
+        # CalculiX frd.c writes vertical midsides before top midsides.
+        # Restore the INP order used by VTK for quadratic bricks and wedges.
+        if kind == 4:
+            ids[12:] = ids[16:] + ids[12:16]
+        elif kind == 5:
+            ids[9:] = ids[12:] + ids[9:12]
         cells[elem] = (vtk_type, ids)
     raise ValueError("truncated elements")
 
