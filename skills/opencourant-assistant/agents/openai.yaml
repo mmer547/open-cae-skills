@@ -1,0 +1,4 @@
+interface:
+  display_name: "OpenCourant Assistant"
+  short_description: "OpenCourant で弾性波・接触・落下・塑性・破壊の例題と MPI 計算を検証"
+  default_prompt: "$opencourant-assistant で高さ 10 mm の落下衝撃を直列と MPI 2ランクで計算し、速度と力積を比較してください。"

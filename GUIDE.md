@@ -157,3 +157,42 @@ python skills/open-cae-orchestrator/scripts/run.py review --case cavity --mesh e
 ### 21. [cae-execution-manager](skills/cae-execution-manager/SKILL.md)
 
 [実行環境の準備、計算と再開、N01–N10のコマンド](EXECUTION.md) · Linux x86-64. Preview with `python skills/cae-execution-manager/scripts/run.py examples/batch.json runs/demo`.
+
+### 22. [opencourant-assistant](skills/opencourant-assistant/SKILL.md)
+
+依頼例「OpenCourant で長さ 1 m、10 mm 角の弾性棒に固定端方向の初速 1 m/s を与えてください。100分割で実行し、縦波の到達時刻、自由端変位、エネルギー変動を確認してください」
+
+**入力生成と出力点検**には Python 3.9 以上を使います。1行目で Starter と Engine の入力、理論値を含む `result.json` を生成します。2行目は独立した模擬ログの読み取り例です。
+
+```sh
+python skills/opencourant-assistant/scripts/run.py runs/bar-plan --length 1 --side 0.01 --young 2e11 --density 8000 --speed 1 --cells 100
+python skills/opencourant-assistant/scripts/inspect_out.py engine examples/opencourant.out
+```
+
+**実計算**には [OpenCourant 公式パッケージ](https://opencourant.org/downloads/)を展開し、`--root` に `exec` と `hm_cfg_files` を含むディレクトリを指定してください。`OPENCOURANT_PATH` が設定済みなら `--root` は省略できます。各実行で新しいディレクトリを使います。
+
+```sh
+python skills/opencourant-assistant/scripts/run.py runs/bar-100 --execute --root "/path/to/OpenCourant"
+python skills/opencourant-assistant/scripts/inspect_out.py starter runs/bar-100/bar_0000.out
+python skills/opencourant-assistant/scripts/inspect_out.py engine runs/bar-100/bar_0001.out
+python skills/cae-report-generator/scripts/run.py runs/bar-100/report.md runs/bar-100/result.json --title OpenCourant --units SI
+```
+
+入力は m、Pa、kg/m³、m/s です。実計算の時刻歴は `barT01.csv`、理論値・計算値・相対誤差は `result.json` に出力します。`--tolerance 0.02` は各項目の許容値を2%とする例です。超過した項目は `exceeded` に記録します。[分割数による差と適用範囲](VERIFICATION.md#opencourant)も参照してください。
+
+#### 接触、落下、塑性、破壊と MPI
+
+最初の5行は独立した実計算です。`OPENCOURANT_PATH` を展開先に設定するか、各 `run.py` に `--root` を追加してください。入力だけを確認するときは `--execute` を外し、最後の比較を省きます。
+
+```sh
+python skills/opencourant-assistant/scripts/run.py runs/wall --case contact --speed 1 --execute
+python skills/opencourant-assistant/scripts/run.py runs/fall --case drop --height 0.01 --execute
+python skills/opencourant-assistant/scripts/run.py runs/tension --case plastic --strain .02 --execute
+python skills/opencourant-assistant/scripts/run.py runs/rupture --case failure --strain .02 --failure-strain .01 --execute
+python skills/opencourant-assistant/scripts/run.py runs/fall-mpi --case drop --height 0.01 --ranks 2 --execute
+python skills/opencourant-assistant/scripts/compare_mpi.py runs/fall runs/fall-mpi
+```
+
+初速を与える `contact` と、静止状態から重力を加える `drop` を使い分けます。落下の例では `runs/fall/dropT01.csv` に時刻歴が残ります。5行目で同じ高さからの落下を MPI 2ランクで実行し、最後の行で直列との時刻歴の差を調べます。比較だけならソルバーは不要です。
+
+`plastic` は単軸引張です。`failure` には破壊則を適用しない対照試験片が含まれます。`--strain` は公称ひずみ、`--failure-strain` は限界相当塑性ひずみです。既定値は動作確認用です。[各モデルの入力範囲・比較式・MPI 環境](skills/opencourant-assistant/references/benchmarks.md)を参照してください。
