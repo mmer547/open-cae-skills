@@ -17,6 +17,7 @@ from pathlib import Path
 
 import adapters
 import checkpoints
+import health
 from external import transient, write_case
 
 root = Path(__file__).resolve().parents[2]
@@ -56,7 +57,7 @@ def identify(job):
     if "analysis" in job:
         return adapters.plan(job)
     common = set(
-        "name ranks retries checkpoint solver limits max_co residual_ceiling extend slice_z cap required_fields".split()
+        "name ranks retries checkpoint solver limits max_co residual_ceiling extend slice_z cap required_fields checkpoint_limits".split()
     )
     specific = (
         {"case"}
@@ -67,6 +68,8 @@ def identify(job):
         if "stl" in job
         else set("speed nu end cells length".split())
     )
+    if "checkpoint_limits" in job:
+        health.validate(job["checkpoint_limits"])
     if set(job) - common - specific:
         raise ValueError("unknown job options " + str(set(job) - common - specific))
     if "layer_height" in job and (
@@ -140,32 +143,14 @@ def identify(job):
     return solver
 
 
-def written(path):
-    if not path.is_file() or not path.stat().st_size:
-        return False
-    if float(path.parent.name) == 0:
-        return True
-    with path.open("rb") as f:
-        f.seek(max(0, path.stat().st_size - 128))
-        return bool(re.search(rb"// \*+ //\s*$", f.read()))
-
-
-def snapshot(case, n):
-    roots = [case / f"processor{i}" for i in range(n)] if n > 1 else [case]
-    times = []
-    for folder in roots:
-        t = {
-            d.name
-            for d in folder.iterdir()
-            if re.fullmatch(r"(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?", d.name)
-            and d.is_dir()
-            and all(written(d / k) for k in ("U", "p"))
-        }
-        times.append(t)
-    common = set.intersection(*times)
-    if not common:
-        raise ValueError("no common complete U,p checkpoint")
-    return max(common, key=float)
+def snapshot(case, n, required=("U", "p")):
+    """Locate written fields for reconstruction or repartition, not for restart."""
+    roots = checkpoints.rank_roots(case, n)
+    common = set.intersection(*(checkpoints.times(r) for r in roots))
+    for t in sorted(common, key=float, reverse=True):
+        if all(checkpoints.complete(r / t, required) for r in roots):
+            return t
+    raise ValueError("no common complete checkpoint")
 
 
 def digest(paths, base):
@@ -205,6 +190,7 @@ def execute(job, out, solver, resume, recover=False):
     n = job.get("ranks", 1)
     stamp = d / "state.json"
 
+    limits = job.get("checkpoint_limits")
     required = (
         ["U", "p"]
         + job.get("required_fields", [])
@@ -218,6 +204,20 @@ def execute(job, out, solver, resume, recover=False):
         if "stage" in kw:
             print(json.dumps(msg), flush=True)
 
+    roots = checkpoints.rank_roots(case, n)
+
+    def screen(t, error):
+        if not re.fullmatch(r"(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?", t):
+            raise ValueError("invalid checkpoint time")
+        written = all(checkpoints.complete(r / t, required) for r in roots)
+        if not health.check(roots if written else [], t, error, limits, event):
+            return False
+        if written:
+            checkpoints.index(case, n, required, save, only=t)
+        elif not float(t):
+            raise ValueError("missing initial fields")
+        return True
+
     last_step = None
 
     def call(cmd, label, watch=False):
@@ -227,6 +227,7 @@ def execute(job, out, solver, resume, recover=False):
         passed = False
         diverged = False
         last = None
+        error = None
         with log.open("x") as f:
             proc = subprocess.Popen(
                 cmd,
@@ -245,8 +246,12 @@ def execute(job, out, solver, resume, recover=False):
                     if watch:
                         if m := re.match(r"^\s*Time = (\S+)", line):
                             last_step = float(m[1])
-                            if (
-                                last
+                            if limits and last:
+                                if not screen(last, error):
+                                    diverged = True
+                                    break
+                            elif (
+                                not limits and last
                                 and (case if n == 1 else case / "processor0")
                                 .joinpath(last, "U")
                                 .is_file()
@@ -255,8 +260,11 @@ def execute(job, out, solver, resume, recover=False):
                                     case, n, required, save, before=last_step
                                 )
                             last = m[1]
+                            error = None
                             event(step=last)
                             f.flush()
+                        if limits and last and "continuity errors" in line:
+                            error = max(error or 0, health.continuity(line))
                         if m := re.search(
                             r"Solving for ([^,]+), Initial residual = ([^,]+)", line
                         ):
@@ -298,6 +306,8 @@ def execute(job, out, solver, resume, recover=False):
             return False
         if proc.returncode or not passed:
             raise RuntimeError("failed " + str(log))
+        if watch and limits and last:
+            return screen(last, error)
         return True
 
     fingerprint = hashlib.sha256(
@@ -344,20 +354,19 @@ def execute(job, out, solver, resume, recover=False):
         ):
             raise ValueError("restart layout mismatch")
         if recover or state["status"] == "running":
-            t = checkpoints.index(case, n, required, save, restore=True)
-            if (
-                float(t) >= float(single(control.read_text(), "endTime"))
-                and state["status"] == "running"
-            ):
-                t = checkpoints.index(
-                    case, n, required, save, restore=True, before=float(t)
-                )
+            before = (
+                float(single(control.read_text(), "endTime"))
+                if state["status"] == "running"
+                else math.inf
+            )
+            t = checkpoints.index(case, n, required, save, restore=True, before=before)
             if t != state.get("latest_written"):
                 state["status"] = "running"
             event(stage="restored", checkpoint=t)
         if state["status"] in ("complete", "review", "solved"):
-            t = snapshot(case, n)
-            if t != state["latest_written"] or checkpoint_hash(t) != state["fields"]:
+            t = state["latest_written"]
+            checkpoints.verify(case, n, required, t)
+            if checkpoint_hash(t) != state["fields"]:
                 raise ValueError("changed checkpoint")
         if state["status"] in ("complete", "review") and "extend" not in job:
             return state
@@ -457,17 +466,34 @@ def execute(job, out, solver, resume, recover=False):
         shutil.copyfile(d / state["attempt"] / state["log"], log)
         state["attempt"] = work.name
     else:
-        if not resume:
+        if not resume and limits:
+            if not screen("0", None):
+                raise ValueError("initial fields exceed checkpoint limits")
+        elif not resume:
             checkpoints.index(case, n, required, save)
         state.update(status="running", attempt=work.name)
         save(stamp, state)
+        previous_restart = None
         for i in range(job.get("retries", 0) + 1):
+            if i:
+                before = float(single(control.read_text(), "endTime"))
+                if limits and previous_restart:
+                    before = previous_restart
+                t = checkpoints.index(
+                    case,
+                    n,
+                    required,
+                    save,
+                    restore=True,
+                    before=before,
+                )
+                previous_restart = float(t)
             if resume or i:
-                t = snapshot(case, n)
                 edit(control, "startFrom", "startTime")
                 edit(control, "startTime", t)
                 event(stage="restart", checkpoint=t)
             label = solver + str(i)
+            last_step = None
             if call(
                 ["mpirun", "-np", str(n), solver, "-parallel"] if n > 1 else [solver],
                 label,
@@ -495,12 +521,10 @@ def execute(job, out, solver, resume, recover=False):
         if n > 1:
             call(["reconstructPar", "-latestTime"], "reconstructPar")
         log = work / (label + ".log")
-        checkpoints.index(case, n, required, save)
-        state["latest_written"] = snapshot(case, 1)
-        if state["latest_written"] not in json.loads(
-            (d / "checkpoints.json").read_text()
-        ):
-            raise ValueError("required fields missing")
+        if not limits:
+            checkpoints.index(case, n, required, save)
+        state["latest_written"] = snapshot(case, 1, required)
+        checkpoints.verify(case, n, required, state["latest_written"])
         if float(state["latest_written"]) <= float(
             single(control.read_text(), "startTime")
         ):

@@ -33,7 +33,7 @@ class Operations(unittest.TestCase):
                 folder = case / rank / t
                 (folder / "polyMesh").mkdir(parents=True)
                 for field in ["U", "p", "alpha.water", "k", "polyMesh/points"]:
-                    (folder / field).write_text(field)
+                    (folder / field).write_text(field + "\n// ***** //\n")
         args = (
             case,
             2,
