@@ -1,12 +1,24 @@
 ---
 name: calculix-assistant
-description: CalculiX（ccx）のC3D8多要素引張、弾塑性再起動、摩擦なし接触、縦振動の過渡応答を生成・検証する。Use for CalculiX bar, contact and implicit dynamics benchmarks and checks for missing plastic state.
+description: CalculiX（ccx）の既存INPの点検、計算異常の診断、多要素引張、弾塑性再起動、接触、縦振動の過渡応答を支援する。Use for CalculiX INP checks, solver diagnostics and structural benchmarks.
 license: MIT
 ---
 
 # CalculiX Assistant
 
-Python 3.9以上。以下の3種類のC3D8検証モデルを扱う。任意の既存INP、摩擦、大変形、衝撃は対象外。
+Python 3.9以上。既存入力の点検と例題の生成・検証を分けて扱う。
+
+## 既存INPの点検と異常診断
+
+まず次のコマンドで点検する。ログや進捗ファイルがなければ該当オプションを省く。元ファイルを編集せず、ccxも起動しない。
+
+~~~sh
+python scripts/inspect_inp.py model.inp --log solver.log --sta model.sta
+~~~
+
+- JSON の issues をファイル名・行番号とともに報告する。最初の原因候補と後続のエラーを分け、修正案と再確認の方法を示す。再試行数、最後の成功増分と時刻を確認する。反復途中の未収束や再試行だけで失敗と判断しない。
+- screened は対応範囲で指摘なし。review は警告や未対応項目、invalid は入力やログでエラーを検出した状態。指摘ありは終了コード1、読み取り失敗等は2。表示は先頭100件。異常終了時はログの該当行の前後も読む。
+- UTF-8 の主ファイルを基準に配下の相対パスの *INCLUDE を展開する（計32 MiB、512ファイル、深さ16まで）。節点・要素・集合の参照、主要な材料値、断面・接触面・荷重の参照、ステップ構成を部分検査する。再開入力の外部状態、未知のキーワード、単位の整合、要素品質、拘束の過不足、計算の妥当性は別途確認する。
 
 ## 入力と実行
 
