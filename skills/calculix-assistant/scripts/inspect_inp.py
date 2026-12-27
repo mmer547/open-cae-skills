@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import math
 from pathlib import Path, PureWindowsPath
 import re
 
@@ -14,6 +15,8 @@ NODES = {
     "B31": 2, "B32": 3, "B32R": 3, "T3D2": 2, "T3D3": 3,
 }
 PROCEDURES = {"STATIC", "DYNAMIC", "FREQUENCY", "BUCKLE"}
+REQUIRE_DATA = {"NODE", "ELEMENT", "ELASTIC", "DENSITY", "CONTACT PAIR", "SURFACE",
+                "FREQUENCY", "BUCKLE", "FRICTION", "PLASTIC"}
 PASSIVE = {
     "HEADING", "PLASTIC", "NODE FILE", "EL FILE", "SURFACE BEHAVIOR",
     "FRICTION", "OUTPUT", "NODE OUTPUT", "ELEMENT OUTPUT",
@@ -52,6 +55,7 @@ class Inspection:
         self.material = None
         self.step = self.procedure = None
         self.procedures = []
+        self.duration = None
         self.restart = False
         self.stats = {}
 
@@ -77,6 +81,9 @@ class Inspection:
                 line = raw.strip()
                 if not line or line.startswith("**"):
                     continue
+                if len(line) > 8192:
+                    self.issue(loc, "line_limit", "input record exceeds 8192 characters")
+                    continue
                 if line.startswith("*") and keyword(line)[0] == "INCLUDE":
                     value = keyword(line)[1].get("INPUT", "")
                     try:
@@ -95,10 +102,14 @@ class Inspection:
     def reference(self, kind, value, loc):
         if not value:
             self.issue(loc, "missing_parameter", kind)
+        elif kind in self.ids and re.fullmatch(r"[0-9]{1,10}", value) and int(value) in self.ids[kind]:
+            return
         else:
             self.refs.append((kind, value.upper(), loc))
 
     def header(self, key, opts, loc):
+        if "INPUT" in opts:
+            self.issue(loc, "external_input", f"unchecked INPUT for *{key}", "warning")
         if "AMPLITUDE" in opts:
             self.reference("AMPLITUDE", opts["AMPLITUDE"], loc)
         if key in ("NODE", "ELEMENT", "NSET", "ELSET"):
@@ -137,6 +148,7 @@ class Inspection:
                 self.issue(loc, "procedure_position", key)
             self.procedure = key
             self.procedures.append(key)
+            self.duration = 1. if key == "STATIC" else None
         elif key == "END STEP":
             if not self.step:
                 self.issue(loc, "unmatched_end", key)
@@ -192,14 +204,34 @@ class Inspection:
             if not self.material or number(row[0]) <= 0:
                 raise ValueError("expected positive density under *MATERIAL")
             self.densities.add(self.material)
-        elif key in ("BOUNDARY", "CLOAD", "INITIAL CONDITIONS"):
+        elif key in ("STATIC", "DYNAMIC"):
+            if row[0] and number(row[0]) < 0:
+                raise ValueError("negative initial increment")
+            if len(row) >= 2 and row[1]:
+                self.duration = number(row[1])
+                if self.duration <= 0:
+                    raise ValueError("expected positive step duration")
+        elif key in ("FREQUENCY", "BUCKLE"):
+            positive(row[0])
+        elif key == "FRICTION":
+            if number(row[0]) < 0 or (len(row) > 1 and number(row[1]) <= 0):
+                raise ValueError("check friction coefficient and stick slope")
+        elif key == "INITIAL CONDITIONS":
+            kind = opts.get("TYPE", "").upper().replace(" ", "")
+            if kind in ("STRESS", "PLASTICSTRAIN"):
+                self.reference("ELSET", str(positive(row[0])), loc)
+                positive(row[1])
+            elif kind in ("TEMPERATURE", "VELOCITY", "DISPLACEMENT"):
+                self.reference("NSET", row[0], loc)
+            else:
+                self.issue(loc, "unsupported_initial_condition", kind, "warning")
+        elif key in ("BOUNDARY", "CLOAD"):
             self.reference("NSET", row[0], loc)
-            if key in ("BOUNDARY", "CLOAD"):
-                first = positive(row[1])
-                if key == "BOUNDARY" and len(row) >= 3 and row[2] and positive(row[2]) < first:
-                    raise ValueError("reversed DOF range")
-                if key == "CLOAD" or len(row) >= 4:
-                    number(row[2 if key == "CLOAD" else 3])
+            first = positive(row[1])
+            if key == "BOUNDARY" and len(row) >= 3 and row[2] and positive(row[2]) < first:
+                raise ValueError("reversed DOF range")
+            if key == "CLOAD" or len(row) >= 4:
+                number(row[2 if key == "CLOAD" else 3])
         elif key == "SURFACE":
             self.reference("NSET" if opts.get("TYPE", "").upper() == "NODE" else "ELSET", row[0], loc)
         elif key == "DLOAD":
@@ -210,13 +242,23 @@ class Inspection:
 
     def check(self, path):
         key, opts, pending = None, {}, []
+        required = None
         for loc, line in self.lines(path):
+            if len(self.refs) > 2_000_000:
+                raise ValueError("too many unresolved input references")
             if line.startswith("*"):
+                if required:
+                    self.issue(required, "missing_data", key)
                 if pending:
                     self.issue(origin, "continuation", "incomplete element")
                     pending = []
                 key, opts = keyword(line)
+                required = loc if key in REQUIRE_DATA and "INPUT" not in opts else None
                 self.header(key, opts, loc)
+                continue
+            required = None
+            if key is None:
+                self.issue(loc, "orphan_data", "data before any keyword")
                 continue
             row = [v.strip() for v in line.rstrip(",").split(",")]
             if key == "ELEMENT":
@@ -232,6 +274,8 @@ class Inspection:
                 self.issue(loc, "invalid_data", f"*{key} {exc}")
         if pending:
             self.issue(origin, "continuation", "incomplete element")
+        if required:
+            self.issue(required, "missing_data", key)
         if self.step:
             self.issue(self.step, "unclosed_step", "missing *END STEP")
         if not self.procedures:
@@ -257,7 +301,7 @@ class Inspection:
                 value = next((str(i) for i in value if i not in self.ids[kind]), None)
                 if not value:
                     continue
-            if kind in self.ids and value.isdigit():
+            if kind in self.ids and value.isdecimal():
                 if len(value) > 10 or int(value) not in self.ids[kind]:
                     self.issue(loc, "undefined_node" if kind == "NSET" else "undefined_element", value)
             elif value not in self.names[kind]:
@@ -286,6 +330,7 @@ class Inspection:
 
     def sta(self, path):
         last, accepted, retries = None, 0, 0
+        retry_pending = False
         with path.open(encoding="utf-8-sig", errors="replace") as stream:
             for i, line in enumerate(stream, 1):
                 parts = line.split()
@@ -297,9 +342,14 @@ class Inspection:
                         raise ValueError("invalid attempt")
                     step, inc = positive(step), positive(inc)
                     total, local, size = map(number, (total, local, size))
-                    if attempt.endswith("U"):
+                    if not iterations.isdecimal() or min(total, local, size) < 0:
+                        raise ValueError("invalid iteration count or negative time")
+                    retry_pending = attempt.endswith("U")
+                    if retry_pending:
                         retries += 1
                     else:
+                        if last and (step, inc) <= (last["step"], last["increment"]):
+                            self.issue((path.name, i), "sta_order", "non-increasing increment", "warning")
                         last = dict(step=step, increment=inc, total_time=total, step_time=local)
                         accepted += 1
                 except ValueError as exc:
@@ -307,7 +357,9 @@ class Inspection:
         self.stats.update(accepted=accepted, unsuccessful=retries, last_accepted=last)
         if self.procedures and set(self.procedures) <= {"FREQUENCY", "BUCKLE"}:
             return  # eigensolvers may write only the .sta headings
-        if not last or (not self.restart and last["step"] < len(self.procedures)):
+        if (not last or retry_pending or (not self.restart and
+                (last["step"] != len(self.procedures) or
+                 (self.duration and not math.isclose(last["step_time"], self.duration, rel_tol=1e-5))))):
             self.issue((path.name, None), "incomplete_sta", "check final step and log", "warning")
 
 

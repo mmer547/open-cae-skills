@@ -90,3 +90,19 @@ class InputDiagnostics(unittest.TestCase):
         self.assertEqual(result["solver"]["last_accepted"]["increment"], 1)
         self.assertEqual({i["code"] for i in result["issues"]},
                          {"singular", "unfinished", "solver_warning", "nonconvergence", "invalid_sta"})
+
+    def test_truncated_step_and_missing_material_data(self):
+        self.main.write_text(INP.replace("200000,0.3", "").replace("*STATIC", "*STATIC\n.1,2"))
+        sta = self.d / "job.sta"
+        sta.write_text("1 1 1 4 1 1 1\n")
+        result = inspect(self.main, sta=sta)
+        self.assertEqual({i["code"] for i in result["issues"]}, {"incomplete_sta", "missing_data"})
+
+    def test_initial_stress_uses_element_id(self):
+        self.mesh.write_text(MESH.replace("1,1,2,", "20,1,2,"))
+        initial = "*INITIAL CONDITIONS,TYPE=STRESS\n20,1,10.,0.,0.,0.,0.,0.\n"
+        self.main.write_text(INP.replace("*STEP", initial + "*STEP"))
+        self.assertEqual(self.codes(), set())
+        self.main.write_text(INP.replace("*STEP", initial.replace("20,", "2,") + "*STEP")
+                             .replace("*STATIC", "*STATIC\noops,1"))
+        self.assertEqual(self.codes(), {"undefined_element", "invalid_data"})
