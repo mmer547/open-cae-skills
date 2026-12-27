@@ -1,0 +1,16 @@
+{
+  "jobs": [
+    {
+      "name": "cycle",
+      "analysis": "plasticity",
+      "length": 100,
+      "width": 10,
+      "height": 10,
+      "force": 30000,
+      "young": 200000,
+      "poisson": 0.3,
+      "yield_stress": 250,
+      "hardening": 10000
+    }
+  ]
+}

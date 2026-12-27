@@ -6,7 +6,19 @@ from pathlib import Path
 
 root = Path(sys.argv[1])
 refs = {
-    "ccx": ("2.20", {"u_mm": (1 / 105, 1e-5 / 105)}),
+    "ccx": (
+        "2.20",
+        {
+            "u_mm": (1 / 105, 1e-5 / 105),
+            "residual_u_mm": (0.5, 5e-6),
+            "residual_peeq": (0.005, 5e-8),
+            "contact.peak_reaction_N": (280000 / 11, 0.26),
+            "contact.max_imbalance_N": (0.0, 0.26),
+            "contact.final_gap_mm": (0.022, 5e-7),
+            "transient.max_displacement_error_fraction": (0.0, 0.01),
+            "transient.max_velocity_error_fraction": (0.0, 0.01),
+        },
+    ),
     "elmer": ("26.2", {"center_K": (325, 1e-5)}),
     "su2": (
         "8.3.0",

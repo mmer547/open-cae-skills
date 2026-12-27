@@ -1,0 +1,4 @@
+interface:
+  display_name: "CalculiX Assistant"
+  short_description: "既存INPを診断し、構造解析・再開の検証とFRDのPyVista変換を行う"
+  default_prompt: "$calculix-assistant で弾塑性引張と除荷の入力を生成し、照合する理論値を示してください。"

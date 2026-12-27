@@ -48,6 +48,53 @@ Create the parent runs/ directory first. Each solver profile verifies its versio
 10. **複数部品** — [assembly.py](../skills/freecad-parametric-designer/scripts/assembly.py) で穴とフィレットを持つ2部品をSTEP再読込。重なり 440.785398 mm³ と離れた配置の両方を確認。
 11. **途中再開** — [統合点検](../skills/open-cae-orchestrator/SKILL.md) に --resume と --figure を追加。中断後の再利用、閾値変更、CSV破損後の再生成、PNG埋め込みを確認。解析ソルバーの再スタート機能とは別です。
 
+## CalculiX 2.20 / 2.22
+
+固定版の `python3 benchmarks/solvers.py ccx runs/ccx` は2.20で弾性引張、8要素の弾塑性引張・除荷の連続計算、面接触の開閉、縦振動の時刻歴を照合します。再開・摩擦・大変形・固有振動・座屈は下記の[別試験](../VERIFICATION.md#calculix)です。PyVistaを導入した環境ではFRDからVTUへの変換と読み戻しも検証します。
+
+通常の単体テストはソルバーを起動しません。実計算の比較では `CAE_CCX` に実行ファイルを指定します。標準2.20の非接触弾塑性例で保存に必要な内部状態が抜ける現象は、切り分け用の環境変数を設定して検出を確認します。この設定では保存データを拒否できた場合に限り、その検査が合格します。
+
+```bash
+# Linux, from the repository root after setup.py --profile ccx
+source runs/env/ccx.sh
+CAE_CCX=ccx CAE_CCX_EXPECT_MISSING_STATE=1 python3 -B -m unittest discover -s tests -p 'test_calculix*.py' -v
+# Set this to a separate 2.22 binary and use the normal restart test
+CAE_CCX="$PWD/runs/ccx-222" python3 -B -m unittest discover -s tests -p 'test_calculix*.py' -v
+```
+
+### Linuxでの比較条件
+
+WSLのUbuntu 24.04 x86-64、GCC・GFortran、GNU Make、SPOOLES、ARPACK、LAPACK、BLASを使用。下表の配布物を照合してから、検証用の新規ディレクトリに展開します。ソースとバイナリはリポジトリに含めません。
+
+| 配布物 | SHA-256 |
+| --- | --- |
+| [ccx_2.20.src.tar.bz2](https://www.dhondt.de/ccx_2.20.src.tar.bz2) | `63bf6ea09e7edcae93e0145b1bb0579ea7ae82e046f6075a27c8145b72761bcf` |
+| [ccx_2.22.src.tar.bz2](https://www.dhondt.de/ccx_2.22.src.tar.bz2) | `3a94dcc775a31f570229734b341d6b06301ebdc759863df901c8b9bf1854c0bc` |
+| [SPOOLESのヘッダー](https://deb.debian.org/debian/pool/main/s/spooles/libspooles-dev_2.2-16+b1_amd64.deb) | `e7a35399668318eb3deab23280b92ab763500e052b0f3b691123cbff4211e0e1` |
+
+以下は2.22のビルド例です。リポジトリ直下から、確認済みのソースとヘッダーを置いた `runs/packages` を参照します。SPOOLESの共有ライブラリは `setup.py` の展開先を使います。ビルドフォルダは空白を含まないLinux側のパスを選んでください。
+
+```bash
+(
+  set -eu
+  source runs/env/ccx.sh
+  root="$PWD"
+  test ! -e "$root/runs/ccx-222"
+  build=$(mktemp -d /tmp/ccx222-XXXXXXXX)
+  dpkg-deb -x runs/packages/libspooles-dev_2.2-16+b1_amd64.deb "$build/include"
+  python3 -c 'import sys,tarfile; tarfile.open(sys.argv[1]).extractall(sys.argv[2],filter="data")' runs/packages/ccx_2.22.src.tar.bz2 "$build"
+  cd "$build/CalculiX/ccx_2.22/src"
+  make -j4 ccx_2.22.a ccx_2.22.o \
+    CFLAGS="-O0 -I$build/include/usr/include/spooles -DARCH=Linux -DSPOOLES -DARPACK -DMATRIXSTORAGE -DNETWORKOUT -fcommon" \
+    FFLAGS="-O0 -std=legacy -fallow-argument-mismatch"
+  gfortran -o "$root/runs/ccx-222" ccx_2.22.o ccx_2.22.a \
+    -L"$root/runs/env/deps/usr/lib/x86_64-linux-gnu" \
+    -l:libspooles.so.2.2 -l:libarpack.so.2 -l:liblapack.so.3 -l:libblas.so.3 -lpthread -lm -fopenmp
+)
+```
+
+2.20の比較では同じビルド条件でソースの版を替え、別の出力先を使いました。判定はソルバー版の文字列だけに依存せず、各保存データの内部状態と再開後の各増分を調べます。
+
 ## Small examples
 
 ```sh

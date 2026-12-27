@@ -114,11 +114,74 @@ python skills/freecad-parametric-designer/scripts/run.py plate.step --xyz 80 40 
 
 ### 16. [calculix-assistant](skills/calculix-assistant/SKILL.md)
 
-CalculiXの一軸引張ベンチマークを生成し変位を理論照合。 Python 3.9+ and optional ccx.
+**既存ファイルの点検**　次のコマンドは入力を変更せず、ソルバーも実行しません。入力のみなら `--log` と `--sta` を省けます。
+
+~~~sh
+python skills/calculix-assistant/scripts/inspect_inp.py model.inp --log solver.log --sta model.sta
+~~~
+
+出力JSONの `issues` をファイル名と行番号で追い、`solver.last_accepted` で最後に収束した増分を確認します。対応範囲で指摘なしは `screened`、警告や未対応項目は `review`、入力や計算のエラーは `invalid` です。要素の反転・退化はC3D4、C3D8系とC3D10の頂点で調べます。ソリッド要素の断面割り当て漏れも点検します。全要素の品質、単位と拘束の妥当性は別に確認してください。
+
+**組立の応力・反力集計**　[2部品を接合した例](examples/calculix-assembly.inp)を使います。次の手順はリポジトリ直下から、ccxを実行できる環境で行います。出力先は新しいディレクトリです。
+
+~~~sh
+python skills/calculix-assistant/scripts/inspect_inp.py examples/calculix-assembly.inp
+mkdir strips
+cd strips
+cp ../examples/calculix-assembly.inp test.inp
+ccx test > solver.log 2>&1
+python ../skills/calculix-assistant/scripts/inspect_inp.py test.inp --log solver.log --sta test.sta
+python ../skills/calculix-assistant/scripts/summarize_dat.py test.dat --elset STRIP_A --elset STRIP_B --nset FIXED --nset DRIVEN --csv assembly.csv
+~~~
+
+既存の計算結果では最後のコマンドにDATのパスと集合名を指定します。集合名をすべて省くと、DATに出力された実数の応力表と節点力表を集計します。最大ミーゼス応力 `max_mises` は積分点の値で、`element` と `integration_point` がその位置です。節点力は `fx`、`fy`、`fz` に符号付きで集計します。単位はモデルの単位系に従います。
+
+この例では両端を変位拘束し、集中荷重と分布荷重を与えていないので、両端の節点力を反力として扱えます。第2ステップで両端の軸方向反力が −27,000 N、+27,000 N、各部品の最大ミーゼス応力が200 MPa、70 MPaとなることを確認します。[計算条件と照合結果](VERIFICATION.md#calculix)も参照してください。
+
+**例題の作成**
+
+Python 3.9以上。引張は軸方向にC3D8要素を1〜100個並べます。寸法はmm、力はN、応力と弾性・硬化係数はMPaです。弾塑性例は初期降伏応力250 MPa、塑性ひずみに対する硬化係数10,000 MPaで、負荷後にゼロまで除荷します。
 
 ```sh
 python skills/calculix-assistant/scripts/run.py tension --length 100 --width 10 --height 5 --force 1000 --young 210000 --poisson .3
+python skills/calculix-assistant/scripts/run.py cycle --length 100 --width 10 --height 10 --force 30000 --young 200000 --poisson .3 --yield-stress 250 --hardening 10000 --elements 8
+python skills/calculix-assistant/scripts/response.py contact press --width 10 --height 10 --young 200000 --gap 0.022 --stroke 0.05 --penalty 100000
+python skills/calculix-assistant/scripts/response.py transient mode --length 100 --width 10 --young 200000 --density 8e-9 --velocity 1000 --elements 16 --samples 80
+python skills/calculix-assistant/scripts/response.py friction sliding --width 10 --height 10 --young 200000 --gap 0.022 --stroke 0.05 --penalty 100000 --mu 0.2 --stick 100000 --slide 0.01
+python skills/calculix-assistant/scripts/response.py stretch extension --length 100 --width 10 --young 200000 --strain 0.2 --elements 8
+python skills/calculix-assistant/scripts/response.py frequency axial --length 100 --width 10 --young 200000 --density 8e-9 --elements 16
+python skills/calculix-assistant/scripts/response.py buckling column --length 500 --width 10 --height 12 --young 200000 --elements 16
 ```
+
+既定は入力と理論値の生成です。計算するには新しい出力先で `--execute` を加えます。接触は隙間と押込量をmm、ペナルティ剛性をMPa/mmで指定し、再開口までの反力を照合します。過渡応答は密度をt/mm³、初速をmm/sで指定し、固定自由棒の縦振動を1周期計算します。Linuxでは[3例題の一括実行](EXECUTION.md)もできます。
+
+摩擦係数と滑り時の反力比、一軸伸長の反力、棒の縦振動数3モード、片持ち柱の線形座屈荷重2方向をそれぞれ照合します。[モデルの仮定・引数と許容値](skills/calculix-assistant/SKILL.md)も確認してください。
+
+**接触と過渡の再開**　上の `contact` と `transient` では、連続計算に加え、出力先だけを変えた同条件で `--execute --stop-at-checkpoint` を指定します。接触では最大押込み、過渡では半周期（偶数分割）で停止します。`restart_ready` が真なら、さらに別の出力先で `--execute --restart-from 前半の出力先` を指定します。再開後の `history.csv` は前半を含みます。時刻を合わせて連続計算と比較してください。
+
+**PyVista連携**　PyVistaのあるPython環境で、計算済みの `extension/test.frd` から節点変位・応力を取り出す例です。長形式ASCIIの四面体（4・10節点）、三角柱（6・15節点）、六面体（8・20節点）に対応し、`--frame 10` を省くと全フレームを変換します。ParaViewは使用しません。
+
+~~~sh
+python skills/calculix-assistant/scripts/frd_to_pyvista.py extension/test.frd grids --frame 10
+python -c "import pyvista as pv; g=pv.read('grids/frame_00010.vtu'); print(g['von_Mises'].max())"
+~~~
+
+**弾塑性引張の再開**　以下はWindows PowerShellでの再起動試験です。インストール先に合わせて実行ファイルを指定し、出力には新しいディレクトリ名を使います。
+
+```powershell
+$runner = 'skills/calculix-assistant/scripts/run.py'
+$ccx = 'C:\PrePoMax v2.6.0\Solver\ccx_dynamic.exe'
+$model = @('--length',100,'--width',10,'--height',10,'--force',30000,'--young',200000,'--poisson',0.3,'--yield-stress',250,'--hardening',10000,'--elements',8)
+python $runner continuous @model --ccx $ccx --execute
+if ($LASTEXITCODE) { throw 'Check the continuous solution' }
+python $runner loaded @model --ccx $ccx --execute --stop-after-load
+if ($LASTEXITCODE) { throw 'Check the plastic state before restart' }
+python $runner unloaded @model --ccx $ccx --execute --restart-from loaded
+```
+
+負荷だけを計算した `loaded` の検証済み保存データから、別の出力先に除荷を再開します。入力条件、実行ファイル、保存データを変更した場合は停止します。信頼できる保存元だけを指定してください。各出力先の `history.csv` と `result.json` で全増分の判定、残留変位と相当塑性ひずみを比較します。[2.20の内部状態欠落](VERIFICATION.md#calculix)で `restart_ready` が偽なら2.22で負荷から計算し直します。
+
+新しく作成する等方性引張の保存用入力には全体座標と同じ材料軸を指定します。再開時の `result.json` で `stress_output` が `dat+frd` なら、DATの積分点応力とFRDの節点応力を取得できます。以前の入力で保存した場合は `dat` となり、応力はDATで確認します。旧形式のまま再開入力へ `*EL FILE` を追加すると、Linux版2.22の一部のビルドで停止します。
 
 ### 17. [elmer-fem-assistant](skills/elmer-fem-assistant/SKILL.md)
 

@@ -15,7 +15,7 @@
 | 8, 10–11 | snappyHexMesh dictionary, lid-driven cavity generation, plan and log diagnosis | 1912 and 2412 cavity tested. No snappyHexMesh execution |
 | 9 | ParaView 5.13.2 slice, contour and streamlines saved as VTP | PNG rendering not tested |
 | 12–14 | Wall distance, inlet k, seeded design repeatability, constrained Pareto front | Re-evaluate proposals with actual solvers |
-| 16 | C3D8 deck, analytical stress and elongation | ccx 2.20 displacement checked |
+| 16 | [CalculiX input checks, structural benchmarks and FRD export](#calculix) | Contact and transient restart on 2.20 and 2.22, plastic restart on 2.22 |
 | 17 | Four triangular elements, analytical heat flux and midpoint temperature | Elmer 26.2 midpoint checked |
 | 18 | Marker validation, two configurations, bounded step on synthetic derivatives | SU2 8.3.0 direct, adjoint, projection, deformation and trial tested |
 | 19–20 | Five inspection stages, CSV, manifest, report and review exit code | Read-only inspection chain. No solver scheduling |
@@ -118,7 +118,109 @@ volume elements for the plate. Counts may vary by mesher version.
 The heat and stress references come from Fourier conduction and uniaxial
 elasticity. The ring mesh only exercises the SU2 input format.
 
+## CalculiX
+
+[実行手順](GUIDE.md#16-calculix-assistant)・[一括実行の入力](examples/calculix.json)・[引張と再開のテスト](tests/test_calculix.py)・[応答のテスト](tests/test_calculix_response.py)
+
+### 既存入力と異常終了の診断
+
+[読み取り専用の点検](skills/calculix-assistant/scripts/inspect_inp.py)では、主ファイルから参照するメッシュを別ファイルに分けた接触例で、第2ステップの上面集合を `TOP` から `TOPP` に変えた入力と、Windows版2.22の実行ログを使用しました。点検結果は主入力33行目の未定義集合と境界条件の読込エラーを示し、最後の成功位置は第1ステップの第10増分、累積荷重パラメータ1.0でした。[テスト](tests/test_calculix_inspect.py)では、入力の無変更、参照先の行番号、範囲外や循環する読み込みの拒否、再試行後の正常終了、未完了や特異行列の診断を確認します。点検だけでモデルの成立や結果の正しさは保証できません。
+
+### 2部品の接合と集合別の集計
+
+[入力ファイル](examples/calculix-assembly.inp)と[照合テスト](tests/test_calculix_dat.py)を使いました。長さ100 mm、幅10 mm、厚さ10 mmの2本の角棒を並べ、接合面の節点を共有させました。各部品は長さ方向にC3D8を2要素、全体で18節点・4要素です。ヤング率は部品Aで200,000 MPa、部品Bで70,000 MPa、ポアソン比はいずれも0としました。全節点で横変位を拘束し、一端の軸変位を0、他端の軸変位を第1ステップで0.05 mm、第2ステップで0.10 mmに指定しました。
+
+各棒のひずみは伸びを長さで割った値です。横応力が0になる条件なので、各棒のミーゼス応力は軸応力の絶対値と一致します。両棒の軸応力にそれぞれの断面積100 mm²を掛けて足すと、変位を与えた端の反力が求まります。Windows版2.22、WSLの2.20と2.22で計算し、以下の表示桁で理論値と一致しました。
+
+| 伸び（mm） | 部品Aの最大ミーゼス応力（MPa） | 部品Bの最大ミーゼス応力（MPa） | 固定端の軸反力（N） | 変位を与えた端の軸反力（N） |
+| ---: | ---: | ---: | ---: | ---: |
+| 0.05 | 100 | 35 | −13,500 | 13,500 |
+| 0.10 | 200 | 70 | −27,000 | 27,000 |
+
+各部品16積分点、各端面6節点を集計しました。荷重指定がないので両端の RF を反力として扱えます。節点ごとの合計を `TOTALS=YES` の出力とFRDの節点力でも照合しました。既存モデルでは [*NODE PRINTのRFの定義](https://web.mit.edu/calculix_v2.7/CalculiX/ccx_2.7/doc/ccx/node226.html)に従い、外力を与えた節点や多点拘束のある場合に注意してください。
+
+Windows版2.22のFRDをVTUに変換すると、伸び0.10 mmで接合面の節点軸応力は134.995 MPaでした。材料が異なる部品の値が共有節点で平均化されます。部品ごとの評価には `*EL PRINT` で出力した積分点の応力を使います。これは一様ひずみを与えた計算例です。実測値との比較や接合部の局所応力の検証は行っていません。
+
+### 1要素と8要素の弾塑性引張
+
+100 × 10 × 10 mmの棒、E = 200,000 MPa、ν = 0.3、初期降伏応力250 MPa、線形等方硬化係数10,000 MPa。微小変形で30,000 Nまで引っ張ってから除荷しました。最大応力300 MPa、最大変位0.65 mm、残留変位0.50 mm、除荷後の相当塑性ひずみ（PEEQ）0.005が理論値です。
+
+| 環境 | 連続計算の残留変位 | 再開後の残留変位 | 再開後のPEEQ | 現行スキルの扱い |
+| --- | ---: | ---: | ---: | --- |
+| Windows、PrePoMax同梱 2.22 | 0.50 mm | 0.50 mm | 0.005 | 再開可 |
+| WSL Ubuntu 24.04、公式ソース 2.22 | 0.50 mm | 0.50 mm | 0.005 | 再開可 |
+| 同WSL、Debian版 2.20 | 0.50 mm | 0.20 mm | 0.002 | 内部状態欠落を検出して再開を拒否 |
+
+再開前の検査を追加する前に、1要素と8要素で上表の差を再現しました。8要素は36節点・64積分点です。各収束増分で右端4節点の軸変位、全積分点の軸応力とPEEQを個別に比較します。許容誤差は理論値の絶対値の10⁻⁵倍と絶対許容値（変位10⁻¹⁰ mm、応力10⁻⁶ MPa、PEEQ 10⁻¹²）の大きい方です。初速や慣性は与えず、静解析の時間軸は荷重パラメータです。
+
+### 2.20の保存データに塑性ひずみが残らない原因
+
+負荷終了時は両版ともPEEQが0.005です。再開直後の最初の増分（全体の荷重パラメータ1.1、軸応力270 MPa）で、2.20の変位は連続時の0.635 mmから0.335 mmに、PEEQは0.005から0.002に変わりました。軸応力は一致していました。0.002はその応力まで新たに単調負荷したときの塑性ひずみ (270−250)/10,000 に相当します。
+
+[公式2.20のソース](https://www.dhondt.de/ccx_2.20.src.tar.bz2)の `calinput.f:233` で接触方式の変数 `mortar` は −2 に初期化され、この非接触例の保存ファイルでも −2 でした。`restartwrite.f:456–462` と `restartread.f:442–448` は0または1のときだけ内部状態 `xstate` を処理します。このため13変数 × 8積分点 × 8バイトのレコードが1要素の保存データから欠落しました。[公式2.22](https://www.dhondt.de/ccx_2.22.src.tar.bz2)では1以外を処理する分岐があります。
+
+**対照試験**　同一WSL、同一コンパイラ設定・ライブラリ・1要素入力で、2.20の保存・読込・読み飛ばし（`restartwrite.f`、`restartread.f`、`skip.f`）の `xstate` 分岐だけを `mortar.eq.0` から `mortar.ne.1` に替えました。元のビルドでは10,101バイト、変更したビルドでは10,941バイトでした。差の840バイトは内部状態832バイトと前後の4バイトずつのレコード長に一致します。再開後の残留変位は0.20 mmから0.50 mmに戻りました。変更版は切り分け専用です。利用時は公式2.22で負荷から再計算します。
+
+[再開前検査](skills/calculix-assistant/scripts/restart_state.py)は、生成した非接触モデルの保存形式で、全積分点の有限性・PEEQ・塑性ひずみ成分を検査します。欠落や非対応形式は `--stop-after-load` 時に `review`、`restart_ready=false` とし、再開用の `checkpoint.json` を発行しません。旧版で作った保存データも再検査します。レコード長4バイト、リトルエンディアンの倍精度形式に限定しています。保存データの修復、異なる版・実行ファイル間の引き継ぎには対応しません。
+
+### 2.22での弾塑性再開時のFRD出力
+
+**再現条件**　WSL Ubuntu 24.04、[公式ソース2.22](https://www.dhondt.de/ccx_2.22.src.tar.bz2)、GNU Fortran 13.3.0、`-O0`、1スレッドを使用しました。[ビルド手順](benchmarks/README.md#calculix-220--222)と上記の8要素モデルで、材料方向の定義を含まない従来の負荷保存データを読み込みました。除荷時の `*EL PRINT` によるDAT出力を維持し、FRDは出力追加なし、変位のみ、応力のみ、変位と応力の4通りを比較しました。前の2通りは完走し、後の2通りは最初の増分で `SIGSEGV` になりました。要素ひずみ E、相当塑性ひずみ PEEQ の節点出力でも停止しました。
+
+**停止箇所**　調査用ビルドで `nonlingeo.c:3646 → results.c:458 → resultsprint.f:275 → extrapolate.f:426–427` の順に呼び出されたことを確認しました。材料方向数が0の再開時には `ccx_2.22.c:391–395` で要素ごとの材料方向配列 `ielorien` を確保しません。節点応力に換算する直前に記録した局所座標のフラグ `iorienloc` と配列のアドレスはいずれも0でした。複合条件の左辺が偽でも、今回のビルドでは右辺の `ielorien(1,i)` を読み、未確保の配列を参照しました。[GNU Fortranの論理式の評価](https://gcc.gnu.org/onlinedocs/gcc-13.1.0/gfortran/Evaluation-of-logical-expressions.html)は最適化条件にも依存します。
+
+**切り分け**　同一の保存データに対して、調査用の別ビルドで `extrapolate.f` の該当判定だけを分け、局所出力時に限って材料方向を参照すると、応力を全10増分で出力できました。元の `extrapolate.f` だけを `-O2` で再コンパイルした対照でも完走しました。Windows版2.22では元の停止を再現していません。すべてのLinuxバイナリで発生するとは限りません。
+
+**入力側の対処**　使用するソルバーは変更せず、[引張例の生成処理](skills/calculix-assistant/scripts/tension.py)で新規の弾塑性負荷保存時に全体座標と一致する `*ORIENTATION,NAME=GLOBALXYZ` を定義し、`*SOLID SECTION` で指定します。材料は等方性です。DATの応力成分は `*EL PRINT,GLOBAL=YES` で全体座標に統一しています。
+
+**確認結果**　[弾塑性引張の再開手順](GUIDE.md#16-calculix-assistant)で `--elements` を1と8に設定し、各条件で出力先を変えて計算しました。Windows版とWSLの2.22で、負荷10増分と再開後の除荷10増分の全節点（8節点・36節点）の応力6成分を、同じ環境の連続計算と照合しました。FRDの出力桁で成分ごとの差は0 MPa、節点軸応力と理論値の最大差は0.012 MPaでした。[8要素の回帰テスト](tests/test_calculix.py)での許容差はそれぞれ10⁻⁶ MPa、0.02 MPaです。
+
+従来の保存データは、旧形式の生成入力と照合した上で、除荷のFRDを変位のみに限定します。Windows・WSLの2.22で既存データから再開し、DATの残留変位0.50 mmとPEEQ 0.005を確認しました。既存の任意の組立入力に一律に材料軸を追加する処理はありません。2.20の内部状態欠落に対する検査も引き続き行います。
+
+### 接触と過渡応答
+
+Windows版2.22、WSLの2.20と2.22で以下の標準例を実行し、表示桁で同じ結果を得ました。
+
+| 試験 | 照合項目 | 理論値・許容値 | 計算結果 |
+| --- | --- | ---: | ---: |
+| 摩擦なし接触 | 最大反力 | 25,454.545 N | 25,454.544 N |
+| 同上 | 最大食い込み | 0.002545455 mm | 0.002545460 mm |
+| 同上 | 除荷後の隙間 | 0.022 mm | 0.022 mm |
+| 縦振動 | 先端の変位振幅 | 0.01273240 mm | 0.01272728 mm（標本最大値） |
+| 同上 | 振幅で正規化した最大変位誤差 | 1%以下 | 0.0707% |
+| 同上 | 振幅で正規化した最大速度誤差 | 1%以下 | 0.0541% |
+
+**接触**　10 mm角の2立方体に線形ペナルティ面接触を設定しました。各1要素、ν = 0、横変位拘束、E = 200,000 MPa。間隔0.022 mmの半分まで接近する初期化ステップを設け、合計0.05 mm押し込んで戻します。初期化中に接触させると最大反力だけが合っていても途中の反力が外れたため、全増分の照合を行います。剛性K = 100,000 MPa/mm、断面積A、高さh、隙間g、押込量dで反力は A max(0,d−g)/(2h/E+1/K)。全30増分のうち13増分で接触し、上下反力の和の最大絶対値は2×10⁻¹² N未満でした。反力・釣り合いには最大理論反力の10⁻⁵倍、移動量・4組の対向節点の隙間には最大押込量の10⁻⁵倍を使用します。
+
+**過渡応答**　長さ100 mm、幅10 mm、ν = 0、E = 200,000 MPa、密度8×10⁻⁹ t/mm³の固定自由棒に、先端で1,000 mm/sとなる1次モードの正弦分布初速を与えます。波速5×10⁶ mm/s、理論周期80 µs。16要素・時間刻み1 µsで、陰解法による先端4節点の変位と速度を理論正弦波・余弦波と全80時刻で比較しました。Windowsで要素数だけを4にした場合は最大変位誤差3.69%、時間分割だけを20にした場合は4.84%で、両方とも `review` になりました。標準例の合格は格子・時間刻みの独立性や実験との一致を保証しません。
+
+**ステップ境界からの再開**　摩擦なし接触は最大押込みまでの20増分を保存し、除荷10増分を再開しました。過渡は40 µsで保存し、残り40 µsを計算しました。Windows版2.22、WSLの2.20・2.22で、各版の連続計算と再開計算の履歴CSVを全30増分・80増分で比較しました。時刻と数値列は相対許容値2×10⁻⁶または絶対許容値10⁻⁸以内、接触の開閉判定は一致しました。過渡では半周期の境界で増分番号が振り直されます。前半の材料条件、rout、dat、sta をそれぞれ変更すると、再開前に拒否されました。この試験で接触・過渡の保存データに対して行う検査は、前半結果とファイルの同一性の確認です。内部変数の直接検査は弾塑性引張に限定しています。
+
+### 摩擦・大変形・固有振動・座屈
+
+[標準入力](GUIDE.md#16-calculix-assistant)をWindows版2.22とWSLの2.20・2.22で実行し、各例の許容値を満たしました。次の値はWindows版2.22の出力です。
+
+| 試験 | 比較対象 | 理論値 | 計算結果 |
+| --- | --- | ---: | ---: |
+| 摩擦接触 | 滑り時の接線力 / 法線力 | 0.2 | 0.1999979 |
+| 有限伸長 | 20%伸長時の端面反力 | 5,280,000 N | 5,280,000 N |
+| 縦振動 | 1〜3次の固有振動数（Hz） | 12,500 / 37,500 / 62,500 | 12,505.02 / 37,635.68 / 63,129.24 |
+| 片持ち柱 | 弱軸・強軸の座屈荷重（N） | 1,973.921 / 2,842.446 | 1,975.020 / 2,843.717 |
+
+摩擦例は上側全節点に横移動0.01 mmを与え、上下の釣り合いと滑り限界を確認しました。有限伸長は8要素、ν=0、幾何学的非線形を有効にした検証用弾性モデルです。固有振動と座屈は16要素で理論値からの最大相対誤差がそれぞれ1.007%、0.056%でした。縦振動を8要素にすると2%の判定基準を超え `review` になります。線形座屈荷重は初期不整や座屈後の挙動を含みません。
+
+### FRDとPyVista
+
+Windows、Python 3.12、PyVista 0.49.3、VTK 9.7.3で、接触30、過渡80、摩擦30、有限伸長10、固有振動3、座屈3（基準状態を含む）の計156フレームをVTUに変換し、各例の最終フレームを読み戻しました。有限伸長の出力は36節点・8要素、節点2の軸変位20 mm、節点応力から計算した相当応力は約52,798 MPaでした。[変換テスト](tests/test_calculix_frd.py)は節点の順序変更、連番でないID、負数の固定幅データ、破損・未対応形式を含みます。
+
+[再現方法とLinuxのビルド条件](benchmarks/README.md#calculix-220--222)も参照してください。
+
+同じWindows環境で [C3D6、C3D10、C3D15、C3D20、C3D20Rの混在例](tests/test_calculix_frd.py)も計算しました。5要素・71節点に軸ひずみ0.001を与え、ヤング率200,000 MPa、ポアソン比0の条件で変位とミーゼス応力を照合しました。二次要素の39辺で中間節点が両端の中点にあり、変位の絶対誤差は10⁻⁸ mm未満、節点相当応力と理論値200 MPaの相対誤差は0.1%未満でした。FRDで同じ要素種別を使うC3D20とC3D20Rの積分方式はINPで確認してください。
+
 ## Technical references
+
+- [CalculiX 2.22 manual](https://www.dhondt.de/ccx_2.22.pdf) · *PLASTIC, *RESTART, *STEP
+- CalculiX keyword references · [*FRICTION](https://web.mit.edu/calculix_v2.7/CalculiX/ccx_2.7/doc/ccx/node207.html), [*BUCKLE](https://web.mit.edu/calculix_v2.7/CalculiX/ccx_2.7/doc/ccx/node167.html), [*RESTART](https://web.mit.edu/calculix_v2.7/CalculiX/ccx_2.7/doc/ccx/node235.html)
 
 - [NASA spatial grid convergence](https://www.grc.nasa.gov/www/wind/valid/tutorial/spatconv.html)
 - [OpenFOAM snappyHexMesh](https://doc.openfoam.com/2606/tools/pre-processing/mesh/generation/snappyhexmesh/)

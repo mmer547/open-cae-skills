@@ -59,7 +59,7 @@ The extended suite includes reproducible solver checks for OpenFOAM 1912 and 241
 | 13 | [cae-parameter-study](skills/cae-parameter-study/SKILL.md) | CAEの全因子実験とラテン超方格サンプリングの計画表を作成 | Write reproducible full factorial or Latin hypercube design tables. |
 | 14 | [cae-optimization](skills/cae-optimization/SKILL.md) | 設計候補を制約条件で絞り込み、複数目的のPareto解と次の形状候補を探索 | Rank measured designs by Pareto dominance and suggest midpoint refinements. |
 | 15 | [freecad-parametric-designer](skills/freecad-parametric-designer/SKILL.md) | FreeCADで寸法指定の有孔・無孔プレートをソリッド化してSTEP出力 | Create a parametric plate with an optional central through-hole and verify a STEP round trip. |
-| 16 | [calculix-assistant](skills/calculix-assistant/SKILL.md) | CalculiXの一軸引張ベンチマークを生成し変位を理論照合 | Generate and optionally run a CalculiX C3D8 uniaxial tensile benchmark. |
+| 16 | [calculix-assistant](skills/calculix-assistant/SKILL.md) | INP診断、弾塑性・接触・過渡の再開、摩擦・大変形・固有値・座屈、FRDのPyVista変換 | Inspect INP, verify structural benchmarks and restarts, and export FRD to PyVista. |
 | 17 | [elmer-fem-assistant](skills/elmer-fem-assistant/SKILL.md) | Elmer FEMの定常熱伝導モデル、格子、解析解を生成 | Build a 2D Elmer heat conduction benchmark with four triangular elements and fixed edge temperatures. |
 | 18 | [su2-assistant](skills/su2-assistant/SKILL.md) | SU2の2D Euler空力解析と離散随伴の設定を作成し履歴を抽出、勾配から設計更新案を作成 | Generate a SU2 inviscid airfoil configuration and a discrete adjoint restart configuration for drag. |
 | 19 | [cae-report-generator](skills/cae-report-generator/SKILL.md) | 解析結果のJSONを出典と単位付きの技術報告書にまとめる | Generate a traceable Markdown report from one or more JSON outputs. |

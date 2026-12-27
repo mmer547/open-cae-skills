@@ -59,6 +59,20 @@ class Operations(unittest.TestCase):
     def test_plan(self):
         self.assertEqual(
             json.loads(
+                self.run_script(manager / "run.py", root / "examples/calculix.json", "out")
+            ),
+            dict(bar8="ccx", press="ccx", mode1="ccx"),
+        )
+        self.assertEqual(
+            json.loads(
+                self.run_script(
+                    manager / "run.py", root / "examples/plasticity.json", "out"
+                )
+            ),
+            dict(cycle="ccx"),
+        )
+        self.assertEqual(
+            json.loads(
                 self.run_script(
                     manager / "run.py", root / "examples/transient.json", "out"
                 )

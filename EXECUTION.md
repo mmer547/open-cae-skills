@@ -63,6 +63,15 @@ python "$m/run.py" examples/multi.json runs/multi --prefix runs/env --execute
 | [external](examples/external.json) | 閉じた外向きSTL [m]、流れは +X、揚力 +Z、側面slip、物体noSlip。定常層流 simpleFoam、area [m²]、spacing・target [m]、end は反復数。blockMesh、snappyHexMesh、checkMesh の順で実行。cap は背景格子と生成後のセル数に適用し、生成中のメモリ消費は保証しない。 |
 | 既存ケース | `{"jobs":[{"name":"demo","case":"relative/path"}]}`。パスはJSON基準。単一領域の 0、constant、system をコピーし controlDict の application から icoFoam、simpleFoam、pimpleFoam を選択。既存の時刻フォルダはコピーしない。基本辞書、非圧縮、非圧縮保存形式の U と p が必要。 |
 | [multi](examples/multi.json) | analysis が tension なら CalculiX 一軸引張 [mm,N,MPa]、heat なら Elmer 定常熱伝導 [m,K,W/(m K)]、airfoil なら SU2 の指定格子・設定による単一変数の離散随伴と差分検査。--prefix はこの3種の環境を子プロセスで切り替える。監視は段階とログ、再開はジョブ単位。 |
+| [plasticity](examples/plasticity.json) | CalculiXの弾塑性負荷・除荷を2ステップ連続で実行。tension の引数に yield_stress と hardening [MPa] を追加。硬化係数は応力と塑性ひずみの関係の傾き。 |
+| [calculix](examples/calculix.json) | 引張の elements は軸方向の分割数。ccx_contact は2ブロックの摩擦なし接触、ccx_transient は固定自由棒の縦振動。単位はmm、N、MPa、t、s。 |
+
+```bash
+python skills/cae-execution-manager/scripts/run.py examples/plasticity.json runs/cycle --prefix runs/env --execute
+python skills/cae-execution-manager/scripts/run.py examples/calculix.json runs/structural --prefix runs/env --execute
+```
+
+各例の `case/history.csv` に各増分の数値と理論値が残ります。数値不一致は `review` として報告します。完了ジョブは再利用でき、求解中に中断したジョブはその開始時点からやり直します。弾塑性引張の負荷後の保存ファイルを使った除荷の検証は[単独スキルの手順](GUIDE.md#16-calculix-assistant)を使います。
 
 ### OpenFOAMの再開と異常処理
 
