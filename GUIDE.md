@@ -120,7 +120,23 @@ python skills/freecad-parametric-designer/scripts/run.py plate.step --xyz 80 40 
 python skills/calculix-assistant/scripts/inspect_inp.py model.inp --log solver.log --sta model.sta
 ~~~
 
-出力JSONの `issues` をファイル名と行番号で追い、`solver.last_accepted` で最後に収束した増分を確認します。対応範囲で指摘なしは `screened`、警告や未対応項目は `review`、入力や計算のエラーは `invalid` です。単位、要素品質、拘束の妥当性は別に確認してください。
+出力JSONの `issues` をファイル名と行番号で追い、`solver.last_accepted` で最後に収束した増分を確認します。対応範囲で指摘なしは `screened`、警告や未対応項目は `review`、入力や計算のエラーは `invalid` です。要素の反転・退化はC3D4、C3D8系とC3D10の頂点で調べます。ソリッド要素の断面割り当て漏れも点検します。全要素の品質、単位と拘束の妥当性は別に確認してください。
+
+**組立の応力・反力集計**　[2部品を接合した例](examples/calculix-assembly.inp)を使います。次の手順はリポジトリ直下から、ccxを実行できる環境で行います。出力先は新しいディレクトリです。
+
+~~~sh
+python skills/calculix-assistant/scripts/inspect_inp.py examples/calculix-assembly.inp
+mkdir strips
+cd strips
+cp ../examples/calculix-assembly.inp test.inp
+ccx test > solver.log 2>&1
+python ../skills/calculix-assistant/scripts/inspect_inp.py test.inp --log solver.log --sta test.sta
+python ../skills/calculix-assistant/scripts/summarize_dat.py test.dat --elset STRIP_A --elset STRIP_B --nset FIXED --nset DRIVEN --csv assembly.csv
+~~~
+
+既存の計算結果では最後のコマンドにDATのパスと集合名を指定します。集合名をすべて省くと、DATに出力された実数の応力表と節点力表を集計します。最大ミーゼス応力 `max_mises` は積分点の値で、`element` と `integration_point` がその位置です。節点力は `fx`、`fy`、`fz` に符号付きで集計します。単位はモデルの単位系に従います。
+
+この例では両端を変位拘束し、集中荷重と分布荷重を与えていないので、両端の節点力を反力として扱えます。第2ステップで両端の軸方向反力が −27,000 N、+27,000 N、各部品の最大ミーゼス応力が200 MPa、70 MPaとなることを確認します。[計算条件と照合結果](VERIFICATION.md#calculix)も参照してください。
 
 **例題の作成**
 
@@ -143,7 +159,7 @@ python skills/calculix-assistant/scripts/response.py buckling column --length 50
 
 **接触と過渡の再開**　上の `contact` と `transient` では、連続計算に加え、出力先だけを変えた同条件で `--execute --stop-at-checkpoint` を指定します。接触では最大押込み、過渡では半周期（偶数分割）で停止します。`restart_ready` が真なら、さらに別の出力先で `--execute --restart-from 前半の出力先` を指定します。再開後の `history.csv` は前半を含みます。時刻を合わせて連続計算と比較してください。
 
-**PyVista連携**　PyVistaのあるPython環境で、計算済みの `extension/test.frd` から節点変位・応力を取り出す例です。長形式ASCIIの4節点四面体・8節点六面体に対応し、`--frame 10` を省くと全フレームを変換します。ParaViewは使用しません。
+**PyVista連携**　PyVistaのあるPython環境で、計算済みの `extension/test.frd` から節点変位・応力を取り出す例です。長形式ASCIIの四面体（4・10節点）、三角柱（6・15節点）、六面体（8・20節点）に対応し、`--frame 10` を省くと全フレームを変換します。ParaViewは使用しません。
 
 ~~~sh
 python skills/calculix-assistant/scripts/frd_to_pyvista.py extension/test.frd grids --frame 10
@@ -164,6 +180,8 @@ python $runner unloaded @model --ccx $ccx --execute --restart-from loaded
 ```
 
 負荷だけを計算した `loaded` の検証済み保存データから、別の出力先に除荷を再開します。入力条件、実行ファイル、保存データを変更した場合は停止します。信頼できる保存元だけを指定してください。各出力先の `history.csv` と `result.json` で全増分の判定、残留変位と相当塑性ひずみを比較します。[2.20の内部状態欠落](VERIFICATION.md#calculix)で `restart_ready` が偽なら2.22で負荷から計算し直します。
+
+新しく作成する等方性引張の保存用入力には全体座標と同じ材料軸を指定します。再開時の `result.json` で `stress_output` が `dat+frd` なら、DATの積分点応力とFRDの節点応力を取得できます。以前の入力で保存した場合は `dat` となり、応力はDATで確認します。旧形式のまま再開入力へ `*EL FILE` を追加すると、Linux版2.22の一部のビルドで停止します。
 
 ### 17. [elmer-fem-assistant](skills/elmer-fem-assistant/SKILL.md)
 

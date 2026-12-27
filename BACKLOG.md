@@ -42,6 +42,8 @@ OpenFOAMとOpenCourantは別タスクで進めます。この表をOSS間の着�
 ### CalculiX の追加検証
 
 - [x] [既存INPの点検・異常診断](tests/test_calculix_inspect.py)で入力の参照先、ログのエラー、最後に成功した増分を照合。
+- [x] Linux版2.22で再開時に節点応力を出力すると停止する箇所を特定。等方性引張の保存用入力に材料軸を明示し、連続計算と再開時のFRDを照合。
+- [x] [2部品の接合例](examples/calculix-assembly.inp)でメッシュと材料割り当てを点検し、[集合別の応力と節点力](tests/test_calculix_dat.py)を理論値と照合。
 - [x] [摩擦接触と大変形](skills/calculix-assistant/scripts/nonlinear.py)で滑り時の接線力と有限伸長時の反力を検証。
 - [x] [固有振動と線形座屈](skills/calculix-assistant/scripts/spectrum.py)で縦振動の3モードと片持ち柱の座屈荷重2方向を照合。
-- [x] [FRDのPyVista連携](tests/test_calculix_frd.py)で節点・要素番号と節点値をVTUに変換し、Windowsで読み戻しを確認。描画・動画は上表のPyVistaで扱う。
+- [x] [FRDのPyVista連携](tests/test_calculix_frd.py)で一次・二次ソリッドの節点順、要素番号、変位・応力をWindowsで照合。描画・動画は上表のPyVistaで扱う。
