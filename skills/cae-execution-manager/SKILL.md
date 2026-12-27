@@ -1,12 +1,14 @@
 ---
 name: cae-execution-manager
-description: OpenFOAMの格子生成・MPI・監視・再開とCalculiX、Elmer、SU2の一括実行。 Plan, run and review supported CAE jobs with checkpoints and bounded recovery.
+description: OpenFOAMの格子生成・MPI・監視・再開とOpenCourant、CalculiX、Elmer、SU2の一括実行。 Plan, run and review supported CAE jobs with checkpoints and bounded recovery.
 license: MIT
 ---
 
 # CAE Execution Manager
 
 Use the full repository on Linux. Read [the execution guide](../../EXECUTION.md) and select a matching example under examples/. Keep the original inputs and the run directory separate.
+
+For OpenCourant use [the batch profile](../../EXECUTION.md#opencourant). Preview validates benchmark inputs. Set `OPENCOURANT_PATH` for execution. A job with `"halfway": true` can resume from its verified Engine checkpoint. This profile uses fixed ranks and does not change inputs on failure.
 
 1. Identify the physical model, dimensional units, boundary conditions, expected quantities, acceptance limits, cell budget and available ranks. Confirm STL scale, reference area and flow direction. Reject unsupported physics. Do not infer a flow regime from a filename.
 2. Write a JSON jobs list. Preview with `python skills/cae-execution-manager/scripts/run.py examples/batch.json runs/demo`. Preview resolves solver choices only. Treat cases, configs, runtime scripts and resume directories as trusted executable inputs.

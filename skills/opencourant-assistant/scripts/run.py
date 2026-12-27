@@ -12,6 +12,7 @@ import sys
 from pathlib import Path
 
 import bar
+import checkpoint
 import coupon
 import impact
 from inspect_out import inspect, reached
@@ -107,8 +108,7 @@ def installation(root, ranks=1):
     return tools, env
 
 
-def solve(out, result, tools, env):
-    case = result.get("case", "bar")
+def launcher(out, result, tools, env):
     ranks = result.get("ranks", 1)
 
     def invoke(stage, *args):
@@ -131,6 +131,12 @@ def solve(out, result, tools, env):
                 timeout=120,
             )
 
+    return invoke
+
+
+def start(out, result, invoke):
+    case = result.get("case", "bar")
+    ranks = result.get("ranks", 1)
     invoke("starter", "-i", f"{case}_0000.rad", "-np", str(ranks))
     result["starter"] = inspect(out / f"{case}_0000.out", "starter")
     if result["starter"]["issues"]:
@@ -138,28 +144,40 @@ def solve(out, result, tools, env):
     for rank in range(1, ranks + 1):
         if not (out / f"{case}_0000_{rank:04d}.rst").stat().st_size:
             raise ValueError(f"empty restart for domain {rank}")
-    invoke("engine", "-i", f"{case}_0001.rad")
-    engine = result["engine"] = inspect(out / f"{case}_0001.out", "engine")
-    ref = result["reference"]
+
+
+def advance(out, result, invoke, index, end):
+    case = result.get("case", "bar")
+    ranks = result.get("ranks", 1)
+    invoke("engine", "-i", f"{case}_{index:04d}.rad")
+    engine = result["engine"] = inspect(out / f"{case}_{index:04d}.out", "engine")
     if engine["issues"]:
         raise ValueError("check Engine listing")
-    if ranks > 1 and (
+    if (ranks > 1 or "ranks" in result) and (
         engine.get("domains") != ranks or engine.get("processes") != ranks
     ):
         raise ValueError(
             "Engine domain/process counts do not confirm requested MPI ranks"
         )
-    if case != "failure" and engine.get("deleted_solids"):
+    if "reference" in result and case != "failure" and engine.get("deleted_solids"):
         raise ValueError("unexpected element deletion")
-    if engine["cycles"] != engine["last_cycle"] + 1 or not reached(
-        engine, ref["end_s"]
-    ):
+    if engine["cycles"] != engine["last_cycle"] + 1 or not reached(engine, end):
         raise ValueError("Engine did not reach the requested end time")
-    if not (out / f"{case}T01").stat().st_size:
+    th = f"{case}T{index:02d}"
+    if not (out / th).stat().st_size:
         raise ValueError("empty time history")
-    invoke("th_to_csv", f"{case}T01")
+    invoke("th_to_csv", th)
+    path = out / (th + ".csv")
+    if not path.stat().st_size:
+        raise ValueError("empty CSV history")
+    return path
+
+
+def evaluate(path, result):
     result["stage"] = "comparison"
-    path = out / f"{case}T01.csv"
+    case = result.get("case", "bar")
+    ref = result["reference"]
+    engine = result["engine"]
     inputs = result["inputs_si"]
     if case == "bar":
         observed, errors = bar.measure(path, ref, inputs["cells"], engine["last_step"])
@@ -173,10 +191,38 @@ def solve(out, result, tools, env):
     result["status"] = "review" if result["exceeded"] else "within_limits"
 
 
+def solve(out, result, tools, env):
+    invoke = launcher(out, result, tools, env)
+    start(out, result, invoke)
+    end = result["reference"]["end_s"]
+    path = advance(out, result, invoke, 1, result.get("stop_s", end))
+    if "stop_s" in result:
+        result["stage"] = "checkpoint"
+        checkpoint.save(out, result, tools)
+    else:
+        evaluate(path, result)
+
+
+def publish(out, result):
+    with (out / "result.json").open("x", encoding="utf-8") as stream:
+        json.dump(result, stream, indent=2, allow_nan=False)
+        stream.write("\n")
+    print(json.dumps(result, allow_nan=False))
+    return int(result["status"] in ("review", "failed"))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
-    parser.add_argument("out", type=Path, help="new output directory")
+    parser.add_argument("out", type=Path, nargs="?", help="new output directory")
+    parser.add_argument(
+        "--plan", action="store_true", help="validate parameters without creating files"
+    )
     parser.add_argument("--case", choices=DEFAULTS, default="bar")
+    parser.add_argument(
+        "--checkpoint",
+        action="store_true",
+        help="stop at half the target time for resume.py",
+    )
     parser.add_argument(
         "--ranks", type=int, default=1, help="local MPI ranks for rods (1 = SMP)"
     )
@@ -218,6 +264,27 @@ def main():
         if not math.isfinite(args.tolerance) or args.tolerance < 0:
             raise ValueError("tolerance must be finite and non-negative")
         inputs, ref, starter, engine = prepare(args.case, options, args.ranks)
+        if args.plan:
+            if args.execute:
+                raise ValueError("choose --plan or --execute")
+            print(
+                json.dumps(
+                    {
+                        "status": "planned",
+                        "case": args.case,
+                        "inputs_si": inputs,
+                        "reference": ref,
+                        "ranks": args.ranks,
+                        "stop_s": ref["end_s"] / (2 if args.checkpoint else 1),
+                    },
+                    allow_nan=False,
+                )
+            )
+            return 0
+        if not args.out:
+            raise ValueError("missing output directory")
+        if args.checkpoint:
+            engine = checkpoint.half(engine, ref["end_s"])
         if args.execute:
             tools, env = installation(args.root, args.ranks)
         args.out.mkdir(parents=True, exist_ok=False)
@@ -233,19 +300,17 @@ def main():
         "reference": ref,
         "tolerance": args.tolerance,
     }
+    if args.checkpoint:
+        result["stop_s"] = ref["end_s"] / 2
     if args.execute:
         try:
             solve(args.out, result, tools, env)
         except (OSError, ValueError, csv.Error, subprocess.SubprocessError) as error:
             result.update(status="failed", error=str(error))
     try:
-        with (args.out / "result.json").open("x", encoding="utf-8") as stream:
-            json.dump(result, stream, indent=2, allow_nan=False)
-            stream.write("\n")
+        return publish(args.out, result)
     except OSError as error:
         parser.error(str(error))
-    print(json.dumps(result, allow_nan=False))
-    return int(result["status"] in ("review", "failed"))
 
 
 if __name__ == "__main__":
