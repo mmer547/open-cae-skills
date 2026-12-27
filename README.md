@@ -10,7 +10,7 @@
 
 [落下試験](skills/opencourant-assistant/references/drop.md)では接触・塑性変形・破壊を同時に扱い、破壊則の有無を比較します。[STEP・STL から六面体を生成](skills/opencourant-assistant/references/mesh.md)し、[変形、応力、塑性ひずみ、要素の状態を ParaView で表示](skills/opencourant-assistant/references/visualization.md)できます。
 
-現象別の5例題では[複数の保存点からの復旧](skills/opencourant-assistant/references/recovery.md)に対応します。棒の3例と対照付き落下試験は単一ホストの MPI でも実行できます。以下の入力生成と模擬ログの点検には Python 3.9 以上の標準ライブラリを使います。
+STEP 組立品は部品間の面を共有して接合できます。[引張試験からの材料同定](skills/opencourant-assistant/references/calibration.md)では別の試験片で計算と実測を比較します。落下試験では分割依存性を比較でき、[複数の保存点からの復旧](skills/opencourant-assistant/references/recovery.md)は5例題と対応形式の既存入力で使えます。以下の入力生成と模擬ログの点検には Python 3.9 以上の標準ライブラリを使います。
 
 [既存デッキの点検・途中再開・分割数の比較](skills/opencourant-assistant/references/operations.md) · [一括実行と監視](EXECUTION.md#opencourant) · [OpenFOAM と共通の作業と対応範囲](VERIFICATION.md#opencourant-operations)
 

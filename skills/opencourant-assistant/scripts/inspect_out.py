@@ -102,6 +102,9 @@ def inspect(path, stage, *, writer=None, live=False, limits=None):
             if processes:
                 key = "domains" if processes[1] == "SPMD DOMAINS" else "processes"
                 result[key] = int(processes[2])
+            threads = re.fullmatch(r"NUMBER OF THREADS PER DOMAIN\s+(\d+)", line)
+            if threads:
+                result["threads"] = int(threads[1])
             deleted = re.fullmatch(r"DELETE SOLID ELEMENT NUMBER\s+(\d+)", line)
             if deleted:
                 result["deleted_solids"] = result.get("deleted_solids", 0) + 1

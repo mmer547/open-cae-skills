@@ -29,6 +29,19 @@ ParaView の **File → Open** から `.vtk.series` を開き、**Apply** を選
 
 `ELEMENT_ID` で対象を特定し、比較時は表示時刻、視点、変形倍率、色の上下限を揃える。剛体壁の表示用四角形ではソリッドの配列が0になる場合がある。破壊の確認には六面体（VTK セル型12）だけを選ぶ。破壊試験片と対照片がある場合、全体の最大値がどちらで生じたかを確認する。
 
+## ParaView で読み直して表示を保存する
+
+ParaView 6.1.1 の `pvpython` と描画可能な環境で検証した。以下は [落下試験](drop.md)で作った各24時刻のうち11番目を同じ色の範囲で表示する例。入力の時刻数に合わせて `--frame` を指定する。
+
+```sh
+pvpython scripts/paraview_series.py pair/control/vtk/impact.vtk.series view-control --frame 11 --maximum .1
+pvpython scripts/paraview_series.py pair/failure/vtk/impact.vtk.series view-failure --frame 11 --maximum .1
+```
+
+- `view.json` には全フレームの時刻、完全に非活性化した数、各最大値と最後の非活性要素番号を記録する。ParaView が読み込んだ時刻・要素番号・非活性要素番号と変位、塑性ひずみ、ミーゼス応力の最大値を元の ASCII VTK の読取結果と照合する。応力テンソルは成分数を検査する。
+- `view.png` は指定時刻の画像。`--frame` は1始まりで、省略時は最終画像。`--field` は `plastic`（既定）、`mises`、`displacement`、`status`。床を除き、状態表示だけは完全非活性要素も含める。色の上限は全時刻の最大値（全て0なら1）。条件を比較するときは同一の `--maximum` を指定する。状態表示は0～1で固定する。
+- `view.pvsm` を ParaView の **File → Load State** で開く。元の絶対パスが有効なら **Use File Names From State** を選ぶ。場所を移したらファイルを指定し直すか、移動先で再生成する。時刻欄の右側の番号は0始まり。**First Frame** と **Last Frame** で時刻、表示範囲、部品、凡例と変形を確認する。長い移動がある場合はカメラを調整する。
+
 ## 結果の読み方
 
 `result.json` の `visualization` には保存した時刻数、最初と最後の時刻、変位の大きさ・相当塑性ひずみ・ミーゼス応力の各最大値が入る。最大値の対象は保存された時刻のみ。最終フレームが計算終了より早い場合や、出力間隔の間に最大値が生じる場合がある。

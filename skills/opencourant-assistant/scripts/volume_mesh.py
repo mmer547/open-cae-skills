@@ -1,9 +1,11 @@
-"""Mesh a single STEP solid or closed STL shell as conforming linear bricks."""
+"""Mesh STEP solids or one closed STL shell as conforming linear bricks."""
 
 import argparse
+import hashlib
 import json
 import math
 from collections import defaultdict
+from itertools import combinations
 from pathlib import Path
 
 from deck import corner_quality
@@ -16,8 +18,10 @@ def determinant(a, b, c, d):
     return x * (q * u - r * t) + y * (r * s - p * u) + z * (p * t - q * s)
 
 
-def subdivide(points, tetrahedra):
-    nodes, bricks, lookup = [], [], {}
+def subdivide(points, tetrahedra, pool=None):
+    # A shared pool makes all vertex, edge and face nodes conform across parts.
+    nodes, lookup = pool if pool is not None else ([], {})
+    bricks = []
     volumes = []
     minimum = math.inf
     shortest = math.inf
@@ -77,7 +81,7 @@ def subdivide(points, tetrahedra):
             "shortest_edge_m": shortest,
             "volume_m3": math.fsum(volumes),
             "brick_count": len(bricks),
-            "node_count": len(nodes),
+            "node_count": len({i for b in bricks for i in b}) if pool else len(nodes),
         },
     }
 
@@ -88,6 +92,17 @@ def points_m(mesh):
         int(tag): tuple(float(v) * 1e-3 for v in xyz[i * 3 : i * 3 + 3])
         for i, tag in enumerate(tags)
     }
+
+
+def connected_count(neighbors, start):
+    found = set()
+    stack = [start]
+    while stack:
+        item = stack.pop()
+        if item not in found:
+            found.add(item)
+            stack.extend(neighbors[item])
+    return len(found)
 
 
 def shell_volume(points, triangles):
@@ -113,14 +128,7 @@ def shell_volume(points, triangles):
         contributions.append(determinant(origin, points[a], points[b], points[c]))
     if not contributions or any((b, a) not in edges for a, b in edges):
         raise ValueError("empty or open STL shell")
-    found = set()
-    stack = [0]
-    while stack:
-        face = stack.pop()
-        if face not in found:
-            found.add(face)
-            stack.extend(adjacent[face])
-    if len(found) != len(contributions):
+    if connected_count(adjacent, 0) != len(contributions):
         raise ValueError("expected one connected STL shell")
     return math.fsum(contributions) / 6
 
@@ -144,15 +152,195 @@ def import_stl(gmsh, source, unit):
     return volume
 
 
-def extract(mesh, max_bricks):
-    types, _, blocks = mesh.getElements(3)
-    if list(types) != [4] or len(blocks[0]) > max_bricks:
-        raise ValueError("expected TET4 only within the requested brick budget")
-    ids = iter(map(int, blocks[0]))
-    return subdivide(points_m(mesh), zip(ids, ids, ids, ids))
+def step_parts(model, args):
+    volumes, parts = [], []
+    for index, source in enumerate([args.source, *args.add_step], 1):
+        entities = model.occ.importShapes(str(source), format="step")
+        if not entities or any(dim != 3 for dim, _ in entities):
+            raise ValueError("each STEP must supply at least one solid")
+        model.occ.synchronize()
+        for solid_index, entity in enumerate(entities, 1):
+            volume = model.occ.getMass(*entity) * 1e-9
+            if not math.isfinite(volume) or volume <= 0:
+                raise ValueError("invalid STEP volume")
+            volumes.append(entity)
+            parts.append(
+                {
+                    "id": len(parts) + 1,
+                    "source": source.name,
+                    "source_index": index,
+                    "solid_index": solid_index,
+                    "cad_name": model.getEntityName(*entity),
+                    "reference_volume_m3": volume,
+                }
+            )
+    if len(volumes) == 1:
+        if args.assembly:
+            raise ValueError("assembly mode requires multiple solids")
+        return volumes, parts
+    if not args.assembly:
+        raise ValueError("multiple solids require --assembly bonded or independent")
+    # Fragment coincident boundaries together. A real overlap either splits
+    # a solid or gives two originals ownership of the same resulting region.
+    children, mapping = model.occ.fragment(volumes[:1], volumes[1:])
+    model.occ.synchronize()
+    if (
+        len(mapping) != len(volumes)
+        or any(len(m) != 1 for m in mapping)
+        or len({m[0] for m in mapping}) != len(volumes)
+        or set(children) != {m[0] for m in mapping}
+    ):
+        raise ValueError("overlapping or ambiguous STEP solids")
+    volumes = [m[0] for m in mapping]
+    for tag, part in zip(volumes, parts):
+        if tag[0] != 3 or not math.isclose(
+            model.occ.getMass(*tag) * 1e-9, part["reference_volume_m3"], rel_tol=1e-8
+        ):
+            raise ValueError("fragmentation changed original solid volume")
+    return volumes, parts
+
+
+SIDES = (
+    (0, 3, 2, 1),
+    (4, 5, 6, 7),
+    (0, 1, 5, 4),
+    (1, 2, 6, 5),
+    (2, 3, 7, 6),
+    (3, 0, 4, 7),
+)
+
+
+def interfaces(bricks, parts, mode):
+    """Check face connectivity, including legacy inputs without part labels."""
+    parent = list(range(len(bricks)))
+
+    def root(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    owners = {}
+    members = defaultdict(set)
+    joined_nodes = defaultdict(set)
+    pairs = defaultdict(int)
+    cursor = 0
+    for pid, part in enumerate(parts, 1):
+        end = part["last_solid"]
+        if (
+            type(part["id"]) is not int
+            or part["id"] != pid
+            or type(part["first_solid"]) is not int
+            or part["first_solid"] != cursor + 1
+            or type(end) is not int
+            or not cursor < end <= len(bricks)
+        ):
+            raise ValueError("invalid part ID or element range")
+        for i in range(cursor, end):
+            b = bricks[i]
+            if len(parts) > 1:
+                for node in b:
+                    members[node].add(pid)
+            for side in SIDES:
+                face = tuple(sorted(b[j] for j in side))
+                if face not in owners:
+                    owners[face] = (i, pid)
+                    continue
+                if owners[face] is None:
+                    raise ValueError("nonmanifold brick face")
+                other, peer = owners[face]
+                owners[face] = None
+                if peer == pid:
+                    parent[root(i)] = root(other)
+                else:
+                    pairs[peer, pid] += 1
+                    joined_nodes[peer, pid].update(face)
+        if any(root(i) != root(cursor) for i in range(cursor + 1, end)):
+            raise ValueError("disconnected solids must be separate, labelled parts")
+        cursor = end
+    if cursor != len(bricks):
+        raise ValueError("missing part or uncovered elements")
+    for node, pids in members.items():
+        for pair in combinations(sorted(pids), 2):
+            if node not in joined_nodes[pair]:
+                raise ValueError("parts touching only along an edge or vertex")
+    if mode == "independent":
+        if pairs:
+            raise ValueError("independent parts must be separated")
+    else:
+        neighbors = defaultdict(list)
+        for a, b in pairs:
+            neighbors[a].append(b)
+            neighbors[b].append(a)
+        if connected_count(neighbors, 1) != len(parts):
+            raise ValueError("bonded parts require shared faces")
+    return [
+        {
+            "parts": list(pair),
+            "shared_nodes": len(joined_nodes[pair]),
+            "shared_faces": n,
+        }
+        for pair, n in sorted(pairs.items())
+    ]
+
+
+def extract(mesh, args, entities, parts):
+    points = points_m(mesh)
+    pool = ([], {})
+    bricks, details = [], []
+    for (_, tag), part in zip(entities, parts):
+        types, _, blocks = mesh.getElements(3, tag)
+        if list(types) != [4] or len(bricks) + len(blocks[0]) > args.max_bricks:
+            raise ValueError("expected TET4 only within the requested brick budget")
+        ids = iter(map(int, blocks[0]))
+        sub = subdivide(points, zip(ids, ids, ids, ids), pool)
+        if len(parts) == 1:
+            return sub
+        q = sub["quality"]
+        error = abs(q["volume_m3"] / part["reference_volume_m3"] - 1)
+        if error > args.max_volume_error:
+            raise ValueError(f"part {part['id']} exceeds volume tolerance")
+        q["worst_solid"] += len(bricks)
+        first = len(bricks) + 1
+        bricks.extend(sub["bricks"])
+        details.append(
+            {
+                **part,
+                "quality": q,
+                "relative_volume_error": error,
+                "first_solid": first,
+                "last_solid": len(bricks),
+            }
+        )
+    links = interfaces(bricks, details, args.assembly)
+    metrics = [part["quality"] for part in details]
+    worst = min(metrics, key=lambda q: q["min_scaled_corner_jacobian"])
+    quality = {
+        **worst,
+        "volume_m3": math.fsum(q["volume_m3"] for q in metrics),
+        "shortest_edge_m": min(q["shortest_edge_m"] for q in metrics),
+        "node_count": len(pool[0]),
+        "brick_count": len(bricks),
+    }
+    return {
+        "nodes_m": pool[0],
+        "bricks": bricks,
+        "quality": quality,
+        "assembly": {"mode": args.assembly, "parts": details, "interfaces": links},
+    }
+
+
+def source_digest(path):
+    h = hashlib.sha256()
+    with path.open("rb") as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b""):
+            h.update(block)
+    return h.digest()
 
 
 def build(gmsh, args):
+    sources = [args.source, *args.add_step]
+    digests = [source_digest(source) for source in sources]
     model = gmsh.model
     model.add("solid")
     gmsh.option.setNumber("General.Terminal", 0)
@@ -162,14 +350,15 @@ def build(gmsh, args):
         gmsh.option.setNumber("Mesh.MeshSize" + opt, args.size_m * 1000)
     if args.source.suffix.lower() == ".stl":
         reference = import_stl(gmsh, args.source, args.stl_unit)
+        entities, parts = model.getEntities(3), [{"reference_volume_m3": reference}]
     else:
         gmsh.option.setString("Geometry.OCCTargetUnit", "MM")
-        model.occ.importShapes(str(args.source), format="step")
-        model.occ.synchronize()
-        entities = model.getEntities(3)
-        if len(entities) != 1:
-            raise ValueError("expected exactly one STEP solid")
-        reference = model.occ.getMass(*entities[0]) * 1e-9
+        entities, parts = step_parts(model, args)
+        for part in parts:
+            part["source_sha256"] = digests[part["source_index"] - 1].hex()
+        reference = math.fsum(part["reference_volume_m3"] for part in parts)
+    if any(source_digest(p) != digest for p, digest in zip(sources, digests)):
+        raise ValueError("source changed during import")
     if (
         not math.isfinite(reference)
         or reference <= 0
@@ -184,7 +373,7 @@ def build(gmsh, args):
         if stage == "optimized":
             model.mesh.optimize("", niter=3)
         try:
-            candidate = extract(model.mesh, args.max_bricks)
+            candidate = extract(model.mesh, args, entities, parts)
         except ValueError as exc:
             attempts[stage] = {"rejected": str(exc)}
             continue
@@ -213,10 +402,45 @@ def build(gmsh, args):
         max_volume_error=args.max_volume_error,
         max_bricks=args.max_bricks,
         source=args.source.name,
+        source_sha256=digests[0].hex()
+        if len(digests) == 1
+        else hashlib.sha256(b"".join(digests)).hexdigest(),
         reference_volume_m3=reference,
         **attempts,
     )
     return best
+
+
+def save_mesh(out, mesh):
+    out.mkdir(parents=True)
+    with (out / "mesh.json").open("x", encoding="utf-8") as stream:
+        json.dump(mesh, stream, allow_nan=False)
+
+
+def save_independent(out, mesh):
+    for part in mesh["assembly"]["parts"]:
+        start = part["first_solid"] - 1
+        elements = mesh["bricks"][start : part["last_solid"]]
+        old = sorted({n for b in elements for n in b})
+        local = {n: i for i, n in enumerate(old, 1)}
+        q = part["quality"]
+        save_mesh(
+            out / f"part-{part['id']}",
+            {
+                "source": part["source"],
+                "source_part": part["id"],
+                "source_sha256": part["source_sha256"],
+                "solid_index": part["solid_index"],
+                "size_m": mesh["size_m"],
+                "gmsh_version": mesh["gmsh_version"],
+                "stl_unit": None,
+                "nodes_m": [mesh["nodes_m"][i - 1] for i in old],
+                "bricks": [[local[n] for n in b] for b in elements],
+                "quality": {**q, "worst_solid": q["worst_solid"] - start},
+                "reference_volume_m3": part["reference_volume_m3"],
+                "relative_volume_error": part["relative_volume_error"],
+            },
+        )
 
 
 def main():
@@ -228,6 +452,8 @@ def main():
     parser.add_argument("--max-bricks", type=int, default=200000)
     parser.add_argument("--max-volume-error", type=float, default=0.02)
     parser.add_argument("--stl-unit", choices=("m", "mm"))
+    parser.add_argument("--add-step", type=Path, action="append", default=[])
+    parser.add_argument("--assembly", choices=("bonded", "independent"))
     args = parser.parse_args()
     if (
         not args.source.is_file()
@@ -235,6 +461,11 @@ def main():
         or (args.source.suffix.lower() == ".stl") != (args.stl_unit is not None)
     ):
         parser.error("supply a STEP or STL file and specify --stl-unit only for STL")
+    if (args.stl_unit and (args.assembly or args.add_step)) or any(
+        not p.is_file() or p.suffix.lower() not in (".step", ".stp")
+        for p in args.add_step
+    ):
+        parser.error("assembly mode accepts STEP inputs only")
     if not (
         math.isfinite(args.size_m)
         and args.size_m > 0
@@ -258,9 +489,9 @@ def main():
             raise ValueError(
                 f"minimum scaled corner Jacobian {q:.6g} below {args.min_quality}"
             )
-        args.out.mkdir(parents=True)
-        with (args.out / "mesh.json").open("x", encoding="utf-8") as stream:
-            json.dump(result, stream, allow_nan=False)
+        save_mesh(args.out, result)
+        if args.assembly == "independent":
+            save_independent(args.out, result)
         print(
             json.dumps(
                 {k: v for k, v in result.items() if k not in ("nodes_m", "bricks")},

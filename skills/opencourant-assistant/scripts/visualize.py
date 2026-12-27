@@ -153,8 +153,28 @@ def convert(folder, case, root):
     count = listing.get("animation_frames", 0)
     if listing["issues"] or count < 2:
         raise ValueError("require a completed Engine run and at least two snapshots")
-    sources = [folder / f"{case}A{i:03d}" for i in range(1, count + 1)]
-    if any(not p.is_file() or not p.stat().st_size for p in sources):
+    return convert_frames(folder, case, root, [(folder, listing)])
+
+
+def convert_frames(folder, case, root, segments):
+    """Convert chronologically, keeping each segment's local numbering separate."""
+    # Engine can either continue or restart ANIM numbering after a restart.
+    notice = re.compile(rf"ANIMATION FILE:\s+({re.escape(case)}A[0-9]+)\s+WRITTEN")
+    sources = []
+    for directory, listing in segments:
+        with (directory / listing["file"]).open(
+            encoding="utf-8", errors="replace"
+        ) as log:
+            names = [m[1] for line in log if (m := notice.fullmatch(line.strip()))]
+        if len(names) != listing.get("animation_frames", 0) or len(set(names)) != len(
+            names
+        ):
+            raise ValueError("duplicate or unexpected animation name")
+        sources.extend((directory / name, listing) for name in names)
+    count = len(sources)
+    if count < 2:
+        raise ValueError("require at least two snapshots")
+    if any(not p.is_file() or not p.stat().st_size for p, _ in sources):
         raise ValueError("missing or empty animation frame")
     tools, env = run.installation(root)
     th = tools["th_to_csv"]
@@ -168,12 +188,12 @@ def convert(folder, case, root):
     ids = None
     inactive = set()
     with (target / "converter.log").open("xb") as log:
-        for src in sources:
-            path = target / (src.name + ".vtk")
+        for n, (src, listing) in enumerate(sources, 1):
+            path = target / f"{case}A{n:03d}.vtk"
             with path.open("xb") as stream:
                 subprocess.run(
                     [converter, src.name],
-                    cwd=folder,
+                    cwd=src.parent,
                     env=env,
                     stdin=subprocess.DEVNULL,
                     stdout=stream,
