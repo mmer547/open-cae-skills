@@ -1,19 +1,20 @@
 ---
 name: opencourant-assistant
-description: OpenCourant（OpenRadioss 系）の STEP・STL 六面体メッシュ作成、入力点検、弾性波・接触・落下衝撃・塑性変形・延性破壊の解析、対照計算、ローカル MPI、複数保存点からの復旧、分割数の比較、異常診断、ParaView 用の時系列出力に使う。 Mesh a solid, verify paired impact runs, inspect logs, recover benchmarks and export VTK fields.
+description: OpenCourant（OpenRadioss 系）の STEP 組立品・STL の六面体メッシュ作成、入力点検、弾性波・接触・落下衝撃・塑性変形・延性破壊の解析、引張試験からの材料同定、分割依存性評価、MPI・スレッド並列、保存点からの復旧、異常診断、ParaView 表示に使う。 Mesh solids, calibrate plasticity, verify impacts, recover runs and inspect VTK fields.
 license: MIT
 ---
 
 # OpenCourant Assistant
 
-Python 3.9+ を使う。形状からメッシュを生成するときだけ、追加で Gmsh の Python パッケージが必要。以下はこのスキルのディレクトリからの例。ユーザーの作業ディレクトリから呼ぶ場合はスクリプトへの絶対パスを使う。結果は依頼言語で説明する。
+Python 3.9+ を使う。形状からのメッシュ生成には Gmsh の Python パッケージ、ParaView での読込検証と描画には付属の pvpython が必要。以下はこのスキルのディレクトリからの例。ユーザーの作業ディレクトリから呼ぶ場合はスクリプトへの絶対パスを使う。結果は依頼言語で説明する。
 
 ## 解析の選択
 
 - 接触・塑性・破壊を同時に扱う落下試験には [対照計算の手順](references/drop.md) を読む。`python scripts/drop_test.py pair` で破壊則の有無だけを変えた2組の入力を生成する。材料は例示用。削除要素の数と位置、計算時間、分割依存性を示す。
-- STEP または STL を使う場合は [体積メッシュの生成と品質検査](references/mesh.md) に従い、単位、体積誤差、最小品質を確認してから `drop_test.py` に `--mesh path/to/mesh.json` を渡す。
+- STEP または STL を使う場合は [体積メッシュの生成と品質検査](references/mesh.md) に従う。複数部品の STEP は接合面の共有と独立部品の区別、単位、体積誤差、最小品質を確認する。接合部には相対運動がない。
+- 試験データがある場合は [材料の同定と独立試験による照合](references/calibration.md) を読む。引張の公称破断伸びを局所破壊ひずみに転用しない。分割を変えた落下比較は [drop_study.py](references/drop.md) で確認する。
 - 変形・応力・塑性ひずみ・要素の状態を調べる場合は [ParaView 用の時系列出力](references/visualization.md) を読む。最終保存時刻と Engine 終了時刻、削除通知と完全非活性化を区別する。
-- 複数区間の保存、破損からの復旧、並列数変更には [保存点の選択と再計算](references/recovery.md) を読む。下記5例題が対象。並列数を変えると元の入力から時刻0に戻って再計算する。
+- 複数区間の保存、破損からの復旧、並列数変更には [保存点の選択と再計算](references/recovery.md) を読む。下記5例題、対照付き落下の各デッキ、事前点検に対応した既存入力が対象。MPI ランク数を保ったスレッド変更、変更先のランク数で計算済みの区間の再利用、時刻0からの再分割を区別する。
 
 現象別に検証する場合は `run.py` で以下の例題を選ぶ。
 

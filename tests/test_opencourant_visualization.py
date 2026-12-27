@@ -127,6 +127,32 @@ class Visualization(unittest.TestCase):
             visualize.convert(self.work, "bar", None)
         self.assertFalse((self.work / "vtk/bar.vtk.series").exists())
 
+    def test_restart_uses_names_in_segment_listings(self):
+        segments = []
+        for i, name in enumerate(("barA001", "barA002", "barA001")):
+            directory = self.work / str(i)
+            directory.mkdir()
+            path = directory / "engine.out"
+            path.write_text(f"ANIMATION FILE: {name} WRITTEN\n")
+            (directory / name).write_bytes(frame(i).encode())
+            segments.append((directory, visualize.inspect(path, "engine")))
+        tools = {"th_to_csv": Path(sys.executable)}
+
+        def convert(cmd, cwd, stdout, **kwargs):
+            stdout.write((cwd / cmd[1]).read_bytes())
+
+        with (
+            patch.object(visualize.run, "installation", return_value=(tools, {})),
+            patch.object(subprocess, "run", convert),
+        ):
+            view = visualize.convert_frames(self.work, "bar", None, segments)
+        self.assertEqual(view["frames"], 3)
+        self.assertEqual(view["final_time_s"], 2)
+        path.write_text(path.read_text() * 2)
+        segments[-1] = (directory, visualize.inspect(path, "engine"))
+        with self.assertRaisesRegex(ValueError, "duplicate"):
+            visualize.convert_frames(self.work, "bar", None, segments)
+
     def cli(self, script, *args, code=0):
         trial = subprocess.run(
             [sys.executable, "-B", SCRIPTS / script, *args],

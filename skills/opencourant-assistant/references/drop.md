@@ -26,9 +26,25 @@ python scripts/volume_mesh.py plate.step mesh --size-m .006
 python scripts/drop_test.py plate --mesh mesh/mesh.json --height .1 --approach .0005 --post-time .0015 --frames 20 --execute
 ```
 
-[体積と要素品質](mesh.md)を確認した単一部品を使う。座標の向きはそのまま、最低点だけを高さ方向に平行移動して位置を合わせる。全体を同じ材料とし、履歴の計測点は最下点のうち先頭の節点と、それに接続する最初の要素。形状や分割が違う場合、同じ番号でも同じ場所とは限らない。
+[体積と要素品質](mesh.md)を確認した単一部品か、面を共有して一体化した STEP 組立品（`--assembly bonded`）を使う。独立部品は `part-1/mesh.json` などを個別に計算する。座標の向きはそのまま、試験片全体を高さ方向に平行移動して最低点を床から指定距離に合わせる。全体を同じ材料とし、履歴の計測点は最下点のうち先頭の節点と、それに接続する最初の要素。形状や分割が違う場合、同じ番号でも同じ場所とは限らない。
 
 `--approach` を省くと静止から全落下を計算する。この例では、落下高さ h のうち残り d = 0.5 mm までを自由落下の式で求め、下向き初速 v₀ = √(2g(h−d)) を与える。ソルバーの開始時刻は0 s。解放からの時刻は CSV や VTK の時刻に `reference.time_offset_s`（v₀/g）を足す。接触前に他の荷重、変形、姿勢変化を伴う場合にはこの短縮を使わない。
+
+## 分割依存性を調べる
+
+同じ入力条件で分割を変えた3件以上の結果を粗い順に渡す。初めの4行は内蔵試験片、最後の行は別途計算済みの形状を比べる例。すべての実行で `within_limits` を確認する。中断からの復旧手順は [recovery.md](recovery.md)、材料を実測から求める手順は [calibration.md](calibration.md) を参照する。
+
+```sh
+python scripts/drop_test.py d20 --layers 20 --frames 0 --execute
+python scripts/drop_test.py d40 --layers 40 --frames 0 --execute
+python scripts/drop_test.py d80 --layers 80 --frames 0 --execute
+python scripts/drop_study.py d20 d40 d80 --out spread.json
+python scripts/drop_study.py run1 run2 run3 --meshes m1/mesh.json m2/mesh.json m3/mesh.json --out cad.json
+```
+
+- メッシュ、デッキ、Engine ログ、履歴と計測値を再照合する。新規計算では CSV の SHA-256 も照合し、旧版でこの記録がない場合は `all_histories_fingerprinted` が偽になる。履歴の累積量の逆行と、比較時刻の運動量収支も検査する。読み込み形状では同じ元ファイル・単位・部品構成を要求する。形状のハッシュを含む版でメッシュを生成する。終了予定時刻が異なる場合は条件を揃えて `--post-time` を明示する。
+- 全対照・破壊計算の最終標本のうち最も早い時刻 `common_time_s` へ、上向き力積と塑性仕事を線形補間する。削除数と削除体積率は各 Engine の計算終了までの全通知が対象。終盤にも削除が続く場合は、観測期間と最終出力のずれに注意する。体積率は削除要素の初期体積の和を全初期体積で割る。8点のガウス積分を使い、削除後の変形形状は使わない。
+- 最も細かい3条件について、各量の最大値と最小値の差を絶対値の最大で割る。全て0なら幅は0。どれかが `--tolerance`（既定0.05）を超えると `review` と終了コード1を返す。範囲内は `within_spread`。軸方向だけの細分化や時間刻みの変化も含むため、収束次数、誤差の上限、実機との一致を保証しない。
 
 ## 判定と限界
 

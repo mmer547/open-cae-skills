@@ -153,11 +153,15 @@ def advance(out, result, invoke, index, end):
     engine = result["engine"] = inspect(out / f"{case}_{index:04d}.out", "engine")
     if engine["issues"]:
         raise ValueError("check Engine listing")
+    # HMPP includes all OpenMP threads across the MPI domains.
+    threads = result.get("threads", 1)
     if (ranks > 1 or "ranks" in result) and (
-        engine.get("domains") != ranks or engine.get("processes") != ranks
+        engine.get("domains") != ranks
+        or engine.get("processes") != ranks * threads
+        or ("threads" in result and engine.get("threads") != threads)
     ):
         raise ValueError(
-            "Engine domain/process counts do not confirm requested MPI ranks"
+            "Engine domain/process counts do not confirm requested MPI ranks and threads"
         )
     if "reference" in result and case != "failure" and engine.get("deleted_solids"):
         raise ValueError("unexpected element deletion")

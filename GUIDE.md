@@ -291,12 +291,27 @@ python skills/opencourant-assistant/scripts/run.py runs/coupon-input --case fail
 python skills/opencourant-assistant/scripts/visualize.py runs/coupon-input runs/coupon-fields --frames 48 --execute
 ```
 
-**複数の保存点からの復旧**は現象別の5例題に対応します。次の例では4区間のうち3区間を計算し、[再利用できる保存点](skills/opencourant-assistant/references/recovery.md)を表示します。4行目は同じ並列数での続行、最後の行は元の入力を4ランクに再分割し、時刻0から計算し直す例です。
+**複数の保存点からの復旧**は現象別の5例題と、入力点検に対応する既存デッキで使えます。次の例では4区間のうち3区間を計算し、[再利用できる保存点](skills/opencourant-assistant/references/recovery.md)を表示します。4行目は同じランク数でスレッド数を変える例、最後の行は元の入力を4ランクに再分割し、時刻0から計算し直す例です。
 
 ```sh
 python skills/opencourant-assistant/scripts/run.py runs/rod --case bar --ranks 2
 python skills/opencourant-assistant/scripts/recovery.py runs/rod runs/saved --segments 4 --until 3 --execute
 python skills/opencourant-assistant/scripts/recovery.py runs/saved
-python skills/opencourant-assistant/scripts/recovery.py runs/saved runs/continued --execute
+python skills/opencourant-assistant/scripts/recovery.py runs/saved runs/continued --threads 2 --execute
 python skills/opencourant-assistant/scripts/recovery.py runs/saved runs/recomputed --ranks 4 --execute
 ```
+
+ランク数を変える際、同じ入力・区間で変更先のランク数の保存点を用意済みなら `--target-prefix` で指定できます。元のランク数の保存状態を直接変換する機能はありません。
+
+**STEP 組立品の落下と可視化**では、面を共有して接合する2部品を例にします。部品同士の滑り・剥離は表現しません。4行目で破壊ありの計算を4区間に分けて再実行し、連続計算の履歴と削除要素を照合します。対照も同様に `failure` を `control` に置き換え、別の出力先で実行します。
+
+```sh
+python skills/opencourant-assistant/scripts/volume_mesh.py pair.step runs/stacked --assembly bonded --size-m .01
+python skills/opencourant-assistant/scripts/drop_test.py runs/assembly --mesh runs/stacked/mesh.json --approach .0005 --frames 8 --failure-strain .025 --execute
+pvpython skills/opencourant-assistant/scripts/paraview_series.py runs/assembly/failure/vtk/impact.vtk.series runs/view --field mises
+python skills/opencourant-assistant/scripts/recovery.py runs/assembly/failure/impact_0000.rad runs/split --continuous runs/assembly/failure --vtk --execute
+```
+
+ParaView で `runs/view/view.pvsm` を開くと時刻を切り替えられます。要素削除のある既存デッキの復旧では `review` が返るため、元の破壊則と削除位置を確認してください。
+
+材料を実測に合わせる場合は[公開引張試験での同定と独立照合](skills/opencourant-assistant/references/calibration.md)を参照してください。[分割依存性の比較](skills/opencourant-assistant/references/drop.md)には同じ条件で要素分割を変えた3件以上の落下試験を使います。

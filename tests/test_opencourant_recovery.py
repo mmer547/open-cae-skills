@@ -47,11 +47,59 @@ class Recovery(unittest.TestCase):
             ("--until", "0"),
             ("--until", "5"),
             ("--ranks", "0"),
+            ("--threads", "0"),
+            ("--target-prefix", "input"),
         ):
             self.cli("input", key, val, code=2)
         self.cli("input", "input/nested", "--execute", code=2)
         (self.work / "input/bar_0001.rad").write_text("changed")
         self.cli("input", code=2)
+
+    def test_standalone_decks_and_animation_cards(self):
+        self.cli("drop", script="drop_test.py")
+        source = self.work / "drop/failure"
+        starter = source / "impact_0000.rad"
+        engine = source / "impact_0001.rad"
+        expected = self.cli(source)
+        self.assertTrue(expected["standalone"])
+        self.assertEqual(expected, self.cli(starter))
+        self.cli("drop", code=2)
+        self.cli(starter, source / "nested", "--execute", code=2)
+        self.cli(starter, "--ranks", str(expected["mesh"]["solids"] + 1), code=2)
+        self.cli(starter, "--continuous", "drop/control", code=2)
+        lines = engine.read_text().splitlines()
+        lines[1] = "0.2"
+        engine.write_text("# /RUN/impact/1\n" + "\n".join(lines))
+        plan, _ = recovery.prepare(starter, 4)
+        text, end = recovery.segment_deck(plan, 2)
+        self.assertEqual(end, 0.1)
+        self.assertTrue(text.startswith("# /RUN/impact/1\n/RUN/impact/2\n"))
+        self.assertEqual(float(text.splitlines()[2]), end)
+        self.assertEqual(text.splitlines()[3:], lines[2:])
+        plan["programs"] = {"engine": "example"}
+        recovery.write_json(source / "plan.json", plan)
+        self.assertEqual(self.cli(source)["mode"], "recompute_from_zero")
+        starter.write_text(starter.read_text() + "\n# modified\n")
+        self.cli(source, code=2)
+
+    def test_target_checks_inputs_schedule_and_programs(self):
+        self.cli("input", script="run.py")
+        self.cli("target", "--ranks", "2", script="run.py")
+        source, _ = recovery.prepare(self.work / "input", 3)
+        source["programs"] = {"starter": "s", "engine": "serial", "th_to_csv": "th"}
+        target = self.work / "target"
+        plan, _ = recovery.prepare(target, 3)
+        plan["programs"] = dict(source["programs"], engine="parallel", mpi="launcher")
+        recovery.write_json(target / "plan.json", plan)
+        self.assertEqual(recovery.target_plan(source, target, 2), plan)
+        for changed in (
+            dict(source, segments=2),
+            dict(source, tolerance=0.1),
+            dict(source, programs=dict(source["programs"], th_to_csv="other")),
+            dict(source, ranks=4, programs=dict(plan["programs"], mpi="other")),
+        ):
+            with self.assertRaises(ValueError):
+                recovery.target_plan(changed, target, 2)
 
     def test_segment_time_and_integrity(self):
         self.cli("input", "--ranks", "2", script="run.py")
@@ -74,6 +122,7 @@ class Recovery(unittest.TestCase):
             (folder / f"bar_{i:04d}.rad").write_text(deck)
             (folder / f"bar_{i:04d}.out").write_text(
                 "NUMBER OF SPMD DOMAINS 2\nNUMBER OF HMPP PROCESSES 2\n"
+                "NUMBER OF THREADS PER DOMAIN 1\n"
                 f"FINAL TIME {end}\nPRINTOUT CYCLE FREQUENCY 1\n"
                 "CYCLE TIME TIME-STEP ELEMENT ERROR I-ENERGY K-ENERGY T K-ENERGY R EXT-WORK\n"
                 f"0 {(i - 1) * 1e-4} 1e-4 SOLID 1 0% 0 .398 0 0\n"
@@ -88,11 +137,20 @@ class Recovery(unittest.TestCase):
             recovery.write_json(folder / "checkpoint.json", record)
             previous = recovery.checkpoint.digest(folder / "checkpoint.json")
         self.assertEqual(self.cli("input")["valid_segments"], 3)
+        self.cli("input", "--threads", "2", code=2)
+        log = base / "step-01/bar_0001.out"
+        text = log.read_text()
+        log.write_text(text.replace("DOMAIN 1", "DOMAIN 2"))
+        with self.assertRaisesRegex(ValueError, "inconsistent segment"):
+            recovery.validate_segment(log.parent, plan, 1, None)
+        log.write_text(text)
         self.cli("input", "--segments", "4", code=2)
         second = base / "step-02/bar_0002_0002.rst"
         second.unlink()
         data = self.cli("input")
         self.assertEqual(data["reused_segments"], 1)
+        self.assertEqual(data["prior_threads"], 1)
+        self.assertEqual(self.cli("input", "--threads", "2")["threads"], 2)
         self.assertEqual(data["invalid"]["segment"], 2)
         second.write_bytes(b"Data")
         self.assertEqual(self.cli("input")["valid_segments"], 1)
@@ -115,6 +173,16 @@ class Recovery(unittest.TestCase):
             with self.assertRaises(ValueError):
                 recovery.compare_segments(a, b)
 
+    def test_single_sample_converter_padding(self):
+        path = self.work / "sparse.csv"
+        text = 'time,x,"(null) var 2"\n0,1,'
+        path.write_text(text)
+        self.assertEqual(list(recovery.samples(path)), [["time", "x"], ["0", "1"]])
+        for extra in ("2", "\n1,2,\n"):
+            path.write_text(text + extra)
+            with self.assertRaises(ValueError):
+                list(recovery.samples(path))
+
     @unittest.skipUnless(
         os.getenv("OPENCOURANT_TEST_ROOT"), "set OPENCOURANT_TEST_ROOT"
     )
@@ -131,8 +199,12 @@ class Recovery(unittest.TestCase):
         last = self.work / "stopped/step-03/failure_0003_0001.rst"
         last.write_bytes(last.read_bytes()[:-1])
         before = recovery.checkpoint.digest(last)
-        done = self.cli("stopped", "repaired", *opts)
+        done = self.cli(
+            "stopped", "repaired", "--threads", "2", "--continuous", "baseline", *opts
+        )
         self.assertEqual(done["reused_segments"], 2)
+        self.assertEqual([s["threads"] for s in done["segments"]], [1, 1, 2, 2])
+        self.assertEqual(done["continuous"]["compared_samples"], done["samples"])
         self.assertEqual(done["invalid"]["segment"], 3)
         self.assertEqual(done["status"], "within_limits")
         self.assertEqual(before, recovery.checkpoint.digest(last))
@@ -142,6 +214,60 @@ class Recovery(unittest.TestCase):
             (self.work / "baseline/failureT01.csv").open() as b,
         ):
             self.assertEqual(list(csv.reader(a)), list(csv.reader(b)))
+
+    @unittest.skipUnless(
+        os.getenv("OPENCOURANT_TEST_ROOT"), "set OPENCOURANT_TEST_ROOT"
+    )
+    def test_real_standalone_drop(self):
+        opts = [
+            "--root",
+            Path(os.environ["OPENCOURANT_TEST_ROOT"]).resolve(),
+            "--execute",
+        ]
+        self.cli("drop", "--approach", ".003", "--frames", "6", script="drop_test.py")
+        for key, ids in (("control", []), ("failure", [1, 2, 3, 4])):
+            with self.subTest(key=key):
+                starter = f"drop/{key}/impact_0000.rad"
+                baseline = f"{key}-continuous"
+                code = int(bool(ids))
+                ref = self.cli(
+                    starter, "--out", baseline, *opts, script="case.py", code=code
+                )
+                first = self.cli(
+                    starter if ids else f"drop/{key}", key, "--until", "3", *opts
+                )
+                self.assertEqual(first["status"], "checkpointed")
+                frame = next((self.work / key / "step-03").glob("impactA[0-9]*"))
+                self.assertGreater(frame.stat().st_size, 0)
+                frame.write_bytes(b"corrupted")
+                done = self.cli(
+                    key,
+                    f"{key}-fixed",
+                    "--continuous",
+                    baseline,
+                    "--vtk",
+                    *opts,
+                    code=code,
+                )
+                self.assertEqual(done["reused_segments"], 2)
+                self.assertEqual(done["invalid"]["segment"], 3)
+                self.assertEqual(frame.read_bytes(), b"corrupted")
+                self.assertEqual(done["status"], ref["status"])
+                self.assertEqual(done["deleted_ids"], ids)
+                self.assertEqual(done["continuous"]["compared_samples"], ref["samples"])
+                self.assertEqual(done["samples"], ref["samples"])
+                frames = list((self.work / f"{key}-fixed").glob("step-*/impactA*"))
+                self.assertEqual(len(frames), done["animation_frames"])
+                view = done["visualization"]
+                self.assertEqual(view["frames"], len(frames))
+                self.assertEqual(view["deactivated_ids"], ids)
+                index = self.work / f"{key}-fixed" / view["collection"]
+                items = json.loads(index.read_bytes())["files"]
+                self.assertEqual(len({r["name"] for r in items}), len(frames))
+                self.assertTrue(
+                    all((index.parent / r["name"]).is_file() for r in items)
+                )
+                self.assertGreaterEqual(len(frames), ref["engine"]["animation_frames"])
 
     @unittest.skipUnless(
         os.getenv("OPENCOURANT_TEST_ROOT") and os.getenv("OPENCOURANT_TEST_MPI") == "1",
@@ -161,3 +287,22 @@ class Recovery(unittest.TestCase):
         self.assertEqual(changed["compared_samples"], first["samples"])
         self.assertEqual(changed["engine"]["processes"], 2)
         self.assertTrue((self.work / "two/step-01/starter.log").exists())
+        target = ["--ranks", "2", "--target-prefix", "two"]
+        plan = self.cli("one", *target)
+        self.assertEqual(plan["mode"], "target_reassemble")
+        self.assertEqual(plan["compared_samples"], first["samples"])
+        self.cli("one", "two/nested", *target, *opts, code=2)
+        (self.work / "two/step-03/bar_0003_0002.rst").write_bytes(b"corrupt")
+        repaired = self.cli("one", "resumed", *target, "--threads", "2", *opts)
+        self.assertEqual(repaired["mode"], "target_resume")
+        self.assertEqual(repaired["reused_segments"], 2)
+        self.assertEqual(repaired["target_invalid"]["segment"], 3)
+        self.assertEqual(repaired["compared_samples"], first["samples"])
+        self.assertEqual([s["domains"] for s in repaired["segments"]], [2, 2, 2])
+        self.assertEqual([s["threads"] for s in repaired["segments"]], [1, 1, 2])
+        self.assertEqual([s["processes"] for s in repaired["segments"]], [2, 2, 4])
+        self.assertFalse((self.work / "resumed/step-01/starter.log").exists())
+        self.assertTrue((self.work / "resumed/step-03/engine.log").exists())
+        self.cli("one", "--ranks", "3", "--target-prefix", "two", code=2)
+        (self.work / "two/step-01/barT01.csv").write_text("truncated")
+        self.cli("one", *target, code=2)

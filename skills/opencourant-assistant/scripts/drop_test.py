@@ -11,12 +11,14 @@ import subprocess
 from pathlib import Path
 
 import bar
+import checkpoint
 import coupon
 import deck
 import run
 import visualize
 from bar import ints, reals
 from history import history
+from volume_mesh import interfaces
 
 DEFAULTS = {
     "height": 0.1,
@@ -81,12 +83,35 @@ def imported(path):
         )
     ):
         raise ValueError("invalid SI coordinates, HEX8 connectivity, counts or volume")
-    return (
-        xyz,
-        bricks,
-        volume,
-        {"mesh_sha256": hashlib.sha256(raw).hexdigest(), "source": path.name},
-    )
+    origin = {"mesh_sha256": hashlib.sha256(raw).hexdigest(), "source": path.name}
+    for field in ("source_sha256", "source_part", "solid_index", "stl_unit", "size_m"):
+        if field in data:
+            origin[field] = data[field]
+    if "assembly" in data:
+        assembly = data["assembly"]
+        if assembly["mode"] != "bonded":
+            raise ValueError("run independent parts separately with part-*/mesh.json")
+        parts = assembly["parts"]
+        if not isinstance(parts, list) or len(parts) < 2:
+            raise ValueError("expected multiple parts")
+        if interfaces(bricks, parts, "bonded") != assembly["interfaces"]:
+            raise ValueError("inconsistent bonded interfaces")
+        volumes = []
+        for part in parts:
+            quality = part["quality"]
+            size = part["last_solid"] - part["first_solid"] + 1
+            if quality["brick_count"] != size or not quality["volume_m3"] > 0:
+                raise ValueError("invalid part count or volume")
+            volumes.append(quality["volume_m3"])
+        if not math.isclose(volume, math.fsum(volumes), rel_tol=1e-10):
+            raise ValueError("inconsistent assembly volume")
+        origin["assembly"] = assembly
+    else:
+        # Unlabelled detached bodies would pass through each other in this deck.
+        interfaces(
+            bricks, [{"id": 1, "first_solid": 1, "last_solid": len(bricks)}], "bonded"
+        )
+    return xyz, bricks, volume, origin
 
 
 def prepare(mesh, params, ranks, frames):
@@ -147,19 +172,26 @@ def prepare(mesh, params, ranks, frames):
         "gauge": gauge,
     }
     # Full quadrature matters for the mass of distorted tetrahedron-derived bricks.
-    body = (
-        bar.solid(18)
-        + f"""/PART/1
-Specimen
-{ints(1, 1)}
-/NODE
-"""
+    parts = (
+        origin["assembly"]["parts"]
+        if "assembly" in origin
+        else [{"id": 1, "first_solid": 1, "last_solid": len(bricks)}]
     )
+    body = bar.solid(18)
+    for part in parts:
+        pid = part["id"]
+        title = f"Specimen {pid}" if len(parts) > 1 else "Specimen"
+        body += f"/PART/{pid}\n{title}\n{ints(1, 1)}\n"
+    body += "/NODE\n"
     body += "".join(
         ints(i) + reals(x, y, z - bottom + gap) + "\n"
         for i, (x, y, z) in enumerate(xyz, 1)
     )
-    body += "/BRICK/1\n" + "".join(ints(i, *b) + "\n" for i, b in enumerate(bricks, 1))
+    for part in parts:
+        body += f"/BRICK/{part['id']}\n" + "".join(
+            ints(i, *bricks[i - 1]) + "\n"
+            for i in range(part["first_solid"], part["last_solid"] + 1)
+        )
     body += f"""/GRNOD/GENE/1
 All nodes
 {ints(1, len(xyz))}
@@ -344,7 +376,12 @@ def measure(folder, result, engine):
         issues.append("gauge not fully inactive at last history sample")
     if resolution > ref["contact_s"] / 5:
         issues.append("underresolved approach")
-    return {"observed": observed, "errors": errors, "issues": issues}
+    return {
+        "observed": observed,
+        "errors": errors,
+        "issues": issues,
+        "history_sha256": checkpoint.digest(folder / "impactT01.csv"),
+    }
 
 
 def solve(out, result, tools, env, root):
